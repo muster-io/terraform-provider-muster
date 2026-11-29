@@ -5,6 +5,7 @@ package provider
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -51,12 +52,16 @@ var routeOrderSchema = schema.Schema{
 		"Without this resource a new Route goes last before the Default route. Since every create and delete of a " +
 		"Route changes the Route list, its writes and those of `muster_route` hold the provider's lock of the list; " +
 		"each write of the order reads the list right before it, stops when the Routes of the state stand in " +
-		"Muster in another order since Terraform last read it, and sends the ETag of that read. Destroying it " +
+		"Muster in another order since Terraform last read it, and sends the ETag of that read. A Route that this " +
+		"resource last wrote and that the configuration removes from the list, as in the apply that destroys its " +
+		"`muster_route`, which Terraform runs after the order's update, is sent after the listed Routes; one that " +
+		"then stays in Muster makes the next apply fail as any Route missing from the list. Destroying the resource " +
 		"forgets the order and changes nothing in Muster. Any import id imports it.",
 	Attributes: map[string]schema.Attribute{
 		"route_ids": schema.ListAttribute{Required: true, ElementType: types.StringType,
 			MarkdownDescription: "The `public_id`s of every Route but the Default route, in evaluation order, each " +
-				"once. The Default route in the list is refused when its id is known at plan, else at apply."},
+				"once, written as Muster writes them, in upper case. The Default route in the list, or an id written " +
+				"otherwise, is refused when the id is known at plan; the Default route is refused at apply otherwise."},
 		"etag": schema.StringAttribute{Computed: true, MarkdownDescription: "The Route list's ETag from Muster's " +
 			"last answer, for the plan only: every write sends the ETag of the read right before it."},
 	},
@@ -71,6 +76,23 @@ var errRouteOrderRefused = errors.New("the route order was refused")
 // routeSetMismatch is the code of Muster's 422 for an order whose Routes differ from the Routes in Muster.
 const routeSetMismatch = "route_set_mismatch"
 
+// writtenKey is the key of the private state that holds the route_ids that the resource last wrote.
+const writtenKey = "route_ids"
+
+// canonicalID is a public_id as Muster reads its input: in upper case, with O read as 0 and I and L as 1, letters that
+// no public_id has.
+func canonicalID(id string) string {
+	return strings.NewReplacer("O", "0", "I", "1", "L", "1").Replace(strings.ToUpper(id))
+}
+
+func sameID(a, b string) bool {
+	return canonicalID(a) == canonicalID(b)
+}
+
+func containsID(ids []string, id string) bool {
+	return slices.ContainsFunc(ids, func(other string) bool { return sameID(other, id) })
+}
+
 func (r *routeOrderResource) Metadata(_ context.Context, req resource.MetadataRequest,
 	resp *resource.MetadataResponse) {
 	resp.TypeName = req.ProviderTypeName + "_route_order"
@@ -80,8 +102,9 @@ func (r *routeOrderResource) Schema(_ context.Context, _ resource.SchemaRequest,
 	resp.Schema = routeOrderSchema
 }
 
-// ModifyPlan refuses the Default route in route_ids when its id is known at plan: a Route that the configuration
-// creates has no id yet, and the write checks the list again.
+// ModifyPlan refuses the Default route in route_ids, and an id written otherwise than Muster writes it, which the
+// next refresh would read as a change, when the id is known at plan: a Route that the configuration creates has no
+// id yet, and the write checks the list again for the Default route.
 func (r *routeOrderResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
 	resp *resource.ModifyPlanResponse) {
 	if req.Plan.Raw.IsNull() || r.client == nil {
@@ -110,13 +133,27 @@ func (r *routeOrderResource) ModifyPlan(ctx context.Context, req resource.Modify
 			continue
 		}
 		resp.Diagnostics.Append(defaultRouteRefusal(list, id.ValueString(), i)...)
+		resp.Diagnostics.Append(spellingRefusal(list, id.ValueString(), i)...)
 	}
+}
+
+// spellingRefusal is the error at route_ids[i] when id names a Route of list but is not written as Muster writes it.
+func spellingRefusal(list *gen.RouteList, id string, i int) diag.Diagnostics {
+	for _, route := range list.Items {
+		if !route.IsDefault && route.Id != id && sameID(route.Id, id) {
+			return diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("route_ids").AtListIndex(i),
+				"Route id not written as Muster writes it",
+				fmt.Sprintf("%s names the Route %q, whose public_id Muster writes as %s: write it so, since the state "+
+					"reads the order as Muster writes it.", id, route.Name, route.Id))}
+		}
+	}
+	return nil
 }
 
 // defaultRouteRefusal is the error at route_ids[i] when id names the Default route of list.
 func defaultRouteRefusal(list *gen.RouteList, id string, i int) diag.Diagnostics {
 	for _, route := range list.Items {
-		if route.IsDefault && strings.EqualFold(route.Id, id) {
+		if route.IsDefault && sameID(route.Id, id) {
 			return diag.Diagnostics{diag.NewAttributeErrorDiagnostic(path.Root("route_ids").AtListIndex(i),
 				"The Default route is not in the Route order",
 				fmt.Sprintf("%s is the Default route %q, which is always last and cannot be moved: remove it from "+
@@ -132,7 +169,10 @@ func (r *routeOrderResource) Create(ctx context.Context, req resource.CreateRequ
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
-	r.write(ctx, plan, nil, &resp.State, &resp.Diagnostics)
+	if want, ok := r.write(ctx, plan, nil, nil, &resp.State, &resp.Diagnostics); ok && resp.Private != nil {
+		raw, _ := json.Marshal(want)
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, writtenKey, raw)...)
+	}
 }
 
 func (r *routeOrderResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -146,21 +186,31 @@ func (r *routeOrderResource) Update(ctx context.Context, req resource.UpdateRequ
 	if prior == nil {
 		prior = []string{}
 	}
-	r.write(ctx, plan, prior, &resp.State, &resp.Diagnostics)
+	raw, d := req.Private.GetKey(ctx, writtenKey)
+	resp.Diagnostics.Append(d...)
+	var written []string
+	if len(raw) > 0 {
+		_ = json.Unmarshal(raw, &written)
+	}
+	if want, ok := r.write(ctx, plan, prior, written, &resp.State, &resp.Diagnostics); ok && resp.Private != nil {
+		raw, _ := json.Marshal(want)
+		resp.Diagnostics.Append(resp.Private.SetKey(ctx, writtenKey, raw)...)
+	}
 }
 
 // write applies the planned order as a shared write under the lock of the Route list: it reads the list, stops when
 // the Routes of prior, the order of the state (nil on create), stand in it in another order, refuses the Default
-// route, and sends the order with the ETag of that read. Muster's route_set_mismatch becomes an error that names the
-// Routes missing from the list and those unknown to Muster.
-func (r *routeOrderResource) write(ctx context.Context, plan routeOrderModel, prior []string, state *tfsdk.State,
-	diags *diag.Diagnostics) {
+// route, and sends the order with the ETag of that read. The Routes of written, the route_ids it last wrote, that the
+// plan removes and Muster still has go after the planned ones, in their order: Terraform destroys a Route that the
+// order named after the order's update. Muster's route_set_mismatch becomes an error that names the Routes missing
+// from the list and those unknown to Muster. The state takes the planned route_ids, which it returns, true on success.
+func (r *routeOrderResource) write(ctx context.Context, plan routeOrderModel, prior, written []string,
+	state *tfsdk.State, diags *diag.Diagnostics) ([]string, bool) {
 	want, _ := asList[string](ctx, plan.RouteIDs, diags)
 	if diags.HasError() {
-		return
+		return nil, false
 	}
 	var refused diag.Diagnostics
-	var written *gen.RouteList
 	var etag string
 	w := SharedWrite[*gen.RouteList]{
 		Key:    RouteListLockKey,
@@ -175,22 +225,25 @@ func (r *routeOrderResource) write(ctx context.Context, plan routeOrderModel, pr
 			if refused.HasError() {
 				return errRouteOrderRefused
 			}
+			send := nonNil(slices.Clone(want))
+			for _, id := range orderOf(current) {
+				if containsID(written, id) && !containsID(want, id) {
+					send = append(send, id)
+				}
+			}
 			answer, err := r.client.ReorderRoutesWithResponse(ctx, &gen.ReorderRoutesParams{IfMatch: readETag},
-				gen.RouteOrder{RouteIds: nonNil(want)})
+				gen.RouteOrder{RouteIds: send})
 			if err == nil {
 				err = client.CheckResponse(answer.HTTPResponse, answer.Body)
 			}
 			if err != nil {
-				if d := setMismatch(current, want, err); d != nil {
+				if d := setMismatch(current, send, err); d != nil {
 					refused = d
 					return errRouteOrderRefused
 				}
 				return err
 			}
-			if answer.JSON200 == nil {
-				return fmt.Errorf("no Routes in the answer %d of Muster", answer.StatusCode())
-			}
-			written, etag = answer.JSON200, client.ETag(answer.HTTPResponse)
+			etag = client.ETag(answer.HTTPResponse)
 			return nil
 		},
 	}
@@ -202,13 +255,14 @@ func (r *routeOrderResource) write(ctx context.Context, plan routeOrderModel, pr
 	d := w.Run(ctx)
 	if refused.HasError() {
 		diags.Append(refused...)
-		return
+		return nil, false
 	}
 	diags.Append(d...)
 	if diags.HasError() {
-		return
+		return nil, false
 	}
-	storeRouteOrder(ctx, written, etag, state, diags)
+	storeRouteOrder(ctx, want, etag, state, diags)
+	return want, !diags.HasError()
 }
 
 // orderOf is the public_ids of the Routes of list but the Default route, in evaluation order.
@@ -250,12 +304,12 @@ func setMismatch(current *gen.RouteList, want []string, err error) diag.Diagnost
 	}
 	var missing, unknown []string
 	for _, route := range current.Items {
-		if !route.IsDefault && !slices.ContainsFunc(want, func(id string) bool { return strings.EqualFold(id, route.Id) }) {
+		if !route.IsDefault && !containsID(want, route.Id) {
 			missing = append(missing, fmt.Sprintf("%q (%s)", route.Name, route.Id))
 		}
 	}
 	for _, id := range want {
-		if !slices.ContainsFunc(current.Items, func(route gen.Route) bool { return strings.EqualFold(id, route.Id) }) {
+		if !containsID(orderOf(current), id) {
 			unknown = append(unknown, id)
 		}
 	}
@@ -284,7 +338,7 @@ func (r *routeOrderResource) Read(ctx context.Context, _ resource.ReadRequest, r
 		resp.Diagnostics.Append(routeOrderObject.ErrorDiagnostics(ctx, "read", err)...)
 		return
 	}
-	storeRouteOrder(ctx, list, etag, &resp.State, &resp.Diagnostics)
+	storeRouteOrder(ctx, orderOf(list), etag, &resp.State, &resp.Diagnostics)
 }
 
 // Delete forgets the order; the Routes keep their positions in Muster.
@@ -296,9 +350,9 @@ func (r *routeOrderResource) ImportState(ctx context.Context, req resource.Impor
 	ImportSingleton(ctx, req, resp)
 }
 
-func storeRouteOrder(ctx context.Context, list *gen.RouteList, etag string, state *tfsdk.State,
-	diags *diag.Diagnostics) {
-	m := routeOrderModel{RouteIDs: listOf(ctx, nil, orderOf(list), diags), ETag: types.StringValue(etag)}
+// storeRouteOrder sets the state to the route_ids ids and the ETag of the Route list.
+func storeRouteOrder(ctx context.Context, ids []string, etag string, state *tfsdk.State, diags *diag.Diagnostics) {
+	m := routeOrderModel{RouteIDs: listOf(ctx, nil, ids, diags), ETag: types.StringValue(etag)}
 	if diags.HasError() {
 		return
 	}

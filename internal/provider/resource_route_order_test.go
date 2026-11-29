@@ -118,6 +118,17 @@ func TestRouteOrderResource_modifyPlan(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "The Default route is not in the Route order") {
 		t.Fatalf("plan error %v", err)
 	}
+	// An id that Muster reads as a known Route's but writes otherwise would read as a change after every apply.
+	lower := strings.ToLower(strings.ReplaceAll(a, "0", "O"))
+	_, err = h.modifyPlan(h.nullState(), routeIDs(lower))
+	if err == nil || !strings.Contains(err.Error(), lower+` names the Route "a", whose public_id Muster writes as `+
+		a) {
+		t.Fatalf("plan error %v", err)
+	}
+	_, err = h.modifyPlan(h.nullState(), routeIDs(strings.ToLower(fakeDefaultRoute)))
+	if err == nil || !strings.Contains(err.Error(), "The Default route is not in the Route order") {
+		t.Fatalf("plan error %v", err)
+	}
 	cfg := map[string]any{"route_ids": []any{unknownString, a}}
 	if _, err := h.modifyPlan(h.nullState(), cfg); err != nil {
 		t.Fatal(err)
@@ -223,11 +234,11 @@ func createRoute(t *testing.T, c *client.Client, name string) string {
 	return id
 }
 
-// routeOrderConfig is three Routes, a, b and c, and their order, then the Routes of others, which the test did not
-// make.
+// routeOrderConfig is a Route for each key of order, such as a, b and c, and their order, then the Routes of others,
+// which the test did not make.
 func routeOrderConfig(slug string, order []string, others []string) string {
 	config := acctest.ProviderConfig
-	for _, key := range []string{"a", "b", "c"} {
+	for _, key := range order {
 		config += fmt.Sprintf(`
 resource "muster_route" %q {
   name     = "%s-%s"
@@ -274,8 +285,9 @@ func expectOrder(t *testing.T, c *client.Client, ids map[string]*string, keys []
 
 // TestAccRouteOrder_basic: the order of three Routes created in the same apply applies without a 412 and reads back;
 // a new order moves them; a Route created through the API makes the next apply fail with an error that names it; a
-// move through the API between the plan and the apply stops the apply with the error of C-33.FR-8; and the Default
-// route in the list is refused by the provider's plan (C-33.FR-8, FR-16, AC-11).
+// move through the API between the plan and the apply stops the apply with the error of C-33.FR-8; the Default route
+// in the list is refused by the provider's plan; and a Route removed from the configuration with its id applies in
+// one apply (C-33.FR-8, FR-16, AC-11).
 func TestAccRouteOrder_basic(t *testing.T) {
 	c := accTest(t)
 	others := keepRouteOrder(t, c)
@@ -332,6 +344,17 @@ func TestAccRouteOrder_basic(t *testing.T) {
 			{
 				Config: routeOrderConfig(slug, []string{"a", "b", "c"}, others),
 				Check:  expectOrder(t, c, ids, []string{"a", "b", "c"}, others),
+			},
+			{
+				// The Route c and its id leave the configuration in one apply: Terraform updates the order before it
+				// destroys c, which the order sends after the listed Routes.
+				Config: routeOrderConfig(slug, []string{"a", "b"}, others),
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(routeOrderResource, plancheck.ResourceActionUpdate),
+					plancheck.ExpectResourceAction("muster_route.c", plancheck.ResourceActionDestroy),
+				}},
+				Check: helperresource.ComposeTestCheckFunc(routeGone(c, &cr),
+					expectOrder(t, c, ids, []string{"a", "b"}, others)),
 			},
 		},
 	})
