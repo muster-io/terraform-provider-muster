@@ -1,10 +1,13 @@
 # SPDX-License-Identifier: MIT
 # Copyright The Muster Authors
 
-# A vX.Y.Z tag, created when release-please's release pull request merges, builds the release: GoReleaser adds the
-# zips, terraform-provider-muster_<version>_SHA256SUMS with its detached GPG signature and the Registry manifest to the
-# release that release-please created, which is what the Terraform Registry and the OpenTofu Registry read. The key
-# comes from the secrets GPG_PRIVATE_KEY and PASSPHRASE; without them the workflow stops before it builds anything.
+# A vX.Y.Z tag, created with a draft release when release-please's release pull request merges, builds the release:
+# GoReleaser adds the zips, terraform-provider-muster_<version>_SHA256SUMS with its detached GPG signature and the
+# Registry manifest to the draft and leaves it a draft; the last step names the Muster versions in the notes and
+# publishes it. The Terraform Registry reads a release when its webhook sees it published, and the OpenTofu Registry
+# reads published releases only, so neither sees a release without its files. The key comes from the secrets
+# GPG_PRIVATE_KEY and PASSPHRASE; without them the workflow stops before it builds anything. A failed run leaves the
+# draft, which no Registry reads: fix the cause and re-run the job, which replaces the files already uploaded.
 name: release
 
 on:
@@ -49,6 +52,15 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
+      # The oldest Muster this release works with, for its notes: the provider's own check, so it never goes stale.
+      - name: read the oldest Muster version
+        run: |
+          version=$(sed -nE 's/^const MinimumMusterVersion = "([0-9]+\.[0-9]+\.[0-9]+)"$/\1/p' internal/provider/version.go)
+          if [ -z "$version" ]; then
+            echo "::error file=internal/provider/version.go::cannot read MinimumMusterVersion"
+            exit 1
+          fi
+          echo "MUSTER_MIN_VERSION=$version" >>"$GITHUB_ENV"
       - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
         with:
           go-version: '1.27.x'
@@ -64,3 +76,21 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GPG_FINGERPRINT: ${{ steps.gpg.outputs.fingerprint }}
+      # Only now, with every file uploaded, does the release become public. The section is added once: a re-run finds
+      # it in the notes.
+      - name: name the Muster versions in the notes and publish the release
+        env:
+          REF_NAME: ${{ github.ref_name }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          notes=$(mktemp)
+          gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body >"$notes"
+          if ! grep -qx '### Muster versions' "$notes"; then
+            guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$REF_NAME/docs/guides/compatibility.md"
+            {
+              printf '\n### Muster versions\n\n'
+              printf 'Works with Muster %s and every later release. ' "$MUSTER_MIN_VERSION"
+              printf 'The Terraform and OpenTofu versions are in the [Compatibility guide](%s).\n' "$guide"
+            } >>"$notes"
+          fi
+          gh release edit "$REF_NAME" --repo "$GITHUB_REPOSITORY" --notes-file "$notes" --draft=false
