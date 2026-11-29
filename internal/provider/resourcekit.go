@@ -13,6 +13,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
@@ -409,16 +410,16 @@ func SecretToSend(ctx context.Context, base path.Path, name string, config tfsdk
 }
 
 // ValidateWriteOnly refuses every write-only attribute at paths that the configuration sets when the CLI cannot take
-// write-only attributes, naming the versions that can.
+// write-only attributes, naming the versions that can. The attributes may be of any type, such as a map of Secrets.
 func ValidateWriteOnly(ctx context.Context, req resource.ValidateConfigRequest, resp *resource.ValidateConfigResponse,
 	paths ...path.Path) {
 	if req.ClientCapabilities.WriteOnlyAttributesAllowed {
 		return
 	}
 	for _, p := range paths {
-		var value types.String
+		var value attr.Value
 		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, p, &value)...)
-		if value.IsNull() {
+		if value == nil || value.IsNull() {
 			continue
 		}
 		sensitive := strings.TrimSuffix(p.String(), "_wo")

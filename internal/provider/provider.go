@@ -200,6 +200,13 @@ func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
 		newTelegramConnectionResource,
 		newBridgeConnectionResource,
 		newSlackConnectionResource,
+		newMattermostDestinationResource,
+		newTelegramDestinationResource,
+		newBridgeDestinationResource,
+		newSlackDestinationResource,
+		newWebhookDestinationResource,
+		newLookupTableResource,
+		newLinkRuleResource,
 	}
 }
 

@@ -44,6 +44,8 @@ type Singleton[R, I any] struct {
 	Put func(ctx context.Context, etag string, body I) (*R, string, error)
 	// Input is the request body that writes read back as it is, with managed_by left out.
 	Input func(read *R) I
+	// Kept says why the object is never deleted, for the warning of Release; empty for an object that exists once.
+	Kept string
 }
 
 func (s *Singleton[R, I]) get(ctx context.Context) (*R, string, error) {
@@ -112,10 +114,14 @@ func (s Singleton[R, I]) Release(ctx context.Context, etag string) diag.Diagnost
 	if _, _, err := s.Put(ctx, etag, body); err != nil {
 		return s.Object.ErrorDiagnostics(ctx, "update", err)
 	}
+	kept := s.Kept
+	if kept == "" {
+		kept = "exists once and is never deleted"
+	}
 	var diags diag.Diagnostics
 	diags.AddWarning(fmt.Sprintf("%s stays in Muster; Terraform no longer manages it.", s.Object.Kind),
-		fmt.Sprintf("%s exists once and is never deleted: destroying its resource changed none of its settings "+
-			"and only cleared its managed_by mark.", s.Object.Kind))
+		fmt.Sprintf("%s %s: destroying its resource changed none of its settings and only cleared its managed_by "+
+			"mark.", s.Object.Kind, kept))
 	return diags
 }
 
