@@ -26,6 +26,7 @@ var (
 	_ resource.ResourceWithConfigure      = (*oidcSettingsResource)(nil)
 	_ resource.ResourceWithImportState    = (*oidcSettingsResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*oidcSettingsResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*oidcSettingsResource)(nil)
 )
 
 // oidcSettingsResource is muster_oidc_settings: the OIDC settings with the Role mapping, which exist once.
@@ -178,6 +179,11 @@ func (r *oidcSettingsResource) ValidateConfig(ctx context.Context, req resource.
 				fmt.Sprintf("%q is not a date YYYY-MM-DD.", expires.ValueString()))
 		}
 	}
+}
+
+func (r *oidcSettingsResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse) {
+	KeepPlanUnchanged(ctx, req, resp)
 }
 
 func (r *oidcSettingsResource) Create(ctx context.Context, req resource.CreateRequest,

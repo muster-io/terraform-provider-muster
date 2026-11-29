@@ -21,6 +21,7 @@ var (
 	_ resource.ResourceWithConfigure      = (*organizationResource)(nil)
 	_ resource.ResourceWithImportState    = (*organizationResource)(nil)
 	_ resource.ResourceWithValidateConfig = (*organizationResource)(nil)
+	_ resource.ResourceWithModifyPlan     = (*organizationResource)(nil)
 )
 
 // organizationResource is muster_organization: the Organization's settings with the default Notification rules,
@@ -234,6 +235,11 @@ func (r *organizationResource) ValidateConfig(ctx context.Context, req resource.
 	resp *resource.ValidateConfigResponse) {
 	heartbeat := path.Root("outgoing_heartbeat")
 	ValidateWriteOnly(ctx, req, resp, heartbeat.AtName("url_wo"), heartbeat.AtName("proxy").AtName("password_wo"))
+}
+
+func (r *organizationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse) {
+	KeepPlanUnchanged(ctx, req, resp)
 }
 
 func (r *organizationResource) Create(ctx context.Context, req resource.CreateRequest,

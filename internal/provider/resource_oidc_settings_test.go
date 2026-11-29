@@ -550,8 +550,9 @@ func TestAccOidcSettings_mapping(t *testing.T) {
     { claim = "groups", group = "owners", role = "owner" },
   ]
 `),
-				ExpectError: regexp.MustCompile(
-					`(?s)Cannot update OIDC settings.*(role = "owner".*invalid_format|invalid_format.*role = "owner")`),
+				// The detail ends at the code: a field error that names no attribute would add its pointer. Terraform
+				// shows the resource's line, since it cannot point into an attribute's expression.
+				ExpectError: regexp.MustCompile(`(?s)Cannot update OIDC settings.*\(invalid_format\)\s*\z`),
 			},
 		},
 	})

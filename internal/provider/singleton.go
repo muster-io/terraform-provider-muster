@@ -124,6 +124,23 @@ func ImportSingleton(ctx context.Context, _ resource.ImportStateRequest, resp *r
 	resp.Diagnostics.Append(resp.State.SetAttribute(ctx, path.Root("etag"), types.StringValue(""))...)
 }
 
+// KeepPlanUnchanged is the ModifyPlan of an object that exists once. Terraform proposes a change for an optional and
+// computed nested attribute that the configuration leaves out, although its plan modifier keeps the prior value, and
+// the framework then plans the etag unknown: an update that changes nothing. When the plan with the prior etag is
+// the prior state, it keeps that etag, so that the plan has no change.
+func KeepPlanUnchanged(ctx context.Context, req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
+	if req.State.Raw.IsNull() || resp.Plan.Raw.IsNull() {
+		return
+	}
+	var etag types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, path.Root("etag"), &etag)...)
+	unchanged := resp.Plan
+	resp.Diagnostics.Append(unchanged.SetAttribute(ctx, path.Root("etag"), etag)...)
+	if !resp.Diagnostics.HasError() && unchanged.Raw.Equal(req.State.Raw) {
+		resp.Plan = unchanged
+	}
+}
+
 // ClearManagedBy sets the nullable field of body, a pointer to a request body struct, whose JSON name is managed_by,
 // to null, which clears the mark. It reports whether body has such a field.
 func ClearManagedBy(body any) bool {

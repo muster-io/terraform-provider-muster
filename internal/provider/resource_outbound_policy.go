@@ -19,6 +19,7 @@ import (
 var (
 	_ resource.ResourceWithConfigure   = (*outboundPolicyResource)(nil)
 	_ resource.ResourceWithImportState = (*outboundPolicyResource)(nil)
+	_ resource.ResourceWithModifyPlan  = (*outboundPolicyResource)(nil)
 )
 
 // outboundPolicyResource is muster_outbound_policy: the Outbound address policy, which exists once.
@@ -86,6 +87,11 @@ func (r *outboundPolicyResource) singleton(name types.String) Singleton[gen.Outb
 		},
 		Input: outboundPolicyInputOf,
 	}
+}
+
+func (r *outboundPolicyResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
+	resp *resource.ModifyPlanResponse) {
+	KeepPlanUnchanged(ctx, req, resp)
 }
 
 func (r *outboundPolicyResource) Create(ctx context.Context, req resource.CreateRequest,

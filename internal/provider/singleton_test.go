@@ -806,6 +806,55 @@ func TestImportSingleton(t *testing.T) {
 	}
 }
 
+func TestKeepPlanUnchanged(t *testing.T) {
+	ctx := t.Context()
+	for _, name := range []string{"muster_organization", "muster_outbound_policy", "muster_oidc_settings"} {
+		h := newHarness(t, name, "/x", map[string]any{})
+		typ := h.typ
+		prior := map[string]any{"etag": `"7"`}
+		for attrName, a := range h.sch.Attributes {
+			if _, isString := a.GetType().ValueType(ctx).(types.String); isString && a.IsComputed() && attrName != "etag" {
+				prior[attrName] = "kept"
+			}
+		}
+		state := tfsdk.State{Schema: h.sch, Raw: tfValue(t, typ, prior)}
+		var priorValues map[string]tftypes.Value
+		_ = state.Raw.As(&priorValues)
+		unchanged := planOf(t, h.sch.Attributes, typ, map[string]any{}, priorValues)
+
+		resp := &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: h.sch, Raw: unchanged}}
+		h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{State: state,
+			Plan: resp.Plan}, resp)
+		mustOK(t, resp.Diagnostics)
+		if !resp.Plan.Raw.Equal(state.Raw) {
+			t.Fatalf("%s: a plan that changes nothing is %v", name, resp.Plan.Raw)
+		}
+
+		var changedAttr string
+		for attrName := range prior {
+			if attrName != "etag" {
+				changedAttr = attrName
+				break
+			}
+		}
+		changed := planOf(t, h.sch.Attributes, typ, map[string]any{changedAttr: "new"}, priorValues)
+		resp = &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: h.sch, Raw: changed}}
+		h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{State: state,
+			Plan: resp.Plan}, resp)
+		mustOK(t, resp.Diagnostics)
+		if etag := attribute[types.String](t, tfsdk.State{Schema: h.sch, Raw: resp.Plan.Raw}, path.Root("etag")); !etag.IsUnknown() {
+			t.Fatalf("%s: a change of %s planned the etag %s", name, changedAttr, etag)
+		}
+
+		created := &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: h.sch, Raw: changed}}
+		h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{State: h.nullState(),
+			Plan: created.Plan}, created)
+		if !created.Plan.Raw.Equal(changed) {
+			t.Fatalf("%s: a create plan changed", name)
+		}
+	}
+}
+
 type markEnum string
 
 func TestClearManagedBy(t *testing.T) {
