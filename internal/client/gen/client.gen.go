@@ -5385,7 +5385,10 @@ type BridgeConnection struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as read. The password is a Secret.
 	Proxy ProxyConfig `json:"proxy"`
@@ -5416,9 +5419,12 @@ type BridgeConnectionBase struct {
 	EventDelivery BridgeEventDelivery `json:"event_delivery"`
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
-	Limiter Limiter                  `json:"limiter"`
-	Name    string                   `json:"name"`
-	Type    BridgeConnectionBaseType `json:"type"`
+	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
+	Type      BridgeConnectionBaseType  `json:"type"`
 }
 
 // BridgeConnectionBaseType defines model for BridgeConnectionBase.Type.
@@ -5459,7 +5465,10 @@ type BridgeConnectionInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as written. Omitting `password` keeps the stored one; `null` clears it.
 	Proxy ProxyConfigInput `json:"proxy"`
@@ -5496,6 +5505,9 @@ type BridgeDestination struct {
 
 	// Limiter `destination.bridge.limiter`: the form proposes 30 requests per minute, sends and edits together, or half of the Connection's `info.limits.send_per_second_per_channel` when its info has it.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries in order, each with what it mentions now.
 	MentionEntries []MentionEntry `json:"mention_entries"`
@@ -5537,6 +5549,9 @@ type BridgeDestinationInput struct {
 
 	// Limiter `destination.bridge.limiter`: the form proposes 30 requests per minute, sends and edits together, or half of the Connection's `info.limits.send_per_second_per_channel` when its info has it.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries (C-28.FR-1, FR-2), in order, each a target and the Loud events it applies to; omitted on create is none, which mentions nobody, and omitted on an update keeps them. A target the Destination's Connection cannot mention is refused with `422` `mention_unsupported` at `/mention_entries/{i}/target` — a Bridge takes the words of everyone its bridge declares in `everyone_mentions`, groups and Teams only when it declares `group_mentions`, and any person — and an entry whose target equals a stored one is kept whatever the Connection can mention now. An unknown or deleted User or Team is refused with `unknown_id` at its `user_id` or `team_id` unless the entry's target equals a stored one, and a target listed twice with `duplicate` at `/mention_entries/{i}/target`.
 	MentionEntries *[]MentionEntryInput `json:"mention_entries,omitempty"`
@@ -6242,8 +6257,11 @@ type EscalationChain struct {
 	Etag *string `json:"etag,omitempty"`
 
 	// Id Opaque public identifier (`public_id`): a type prefix of one or two letters followed by 12 random characters of Crockford base32 (`0`–`9` and `A`–`Z` without `I`, `L`, `O` and `U`; 60 bits), such as `AGK7M3QX9P2RTA` for an Alert Group. Prefixes use the same letters and differ per type: `AG` Alert Group, `AE` Audit log entry, `AK` Account link, `AR` Account link request, `CA` call through a Notification gateway, `CN` Connection, `CR` check run, `DE` delivery event, `DS` Destination, `EC` Escalation chain, `ER` run of an Escalation chain, `GC` contact at a Notification gateway, `KR` Link rule, `NE` Note, `NK` Integration token, `NT` Integration, `PT` Personal access token, `RG` Organization, `RQ` record of the Request log, `RT` Route, `RY` Rotation layer, `SA` Service account, `SC` Schedule, `SN` session, `SR` User, `SS` Stored Snapshot, `ST` Service account token, `TB` Lookup table, `TE` Timeline entry, `TM` Team, `VR` Override. Responses always carry the canonical upper-case form. Input is case-insensitive and normalized before lookup — `O` reads as `0`, `I` and `L` as `1` — so the pattern also admits lower case and those letters. People refer to Alert Groups by `#N`, never by `public_id`.
-	Id   PublicId `json:"id"`
-	Name string   `json:"name"`
+	Id PublicId `json:"id"`
+
+	// ManagedBy The name of the tool that keeps the chain as code, such as `terraform`, or null when none does (C-33.FR-11); see `EscalationChainInput`.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// OwningTeam The Team that owns the chain, null when none does.
 	OwningTeam nullable.Nullable[TeamRef] `json:"owning_team"`
@@ -6263,6 +6281,9 @@ type EscalationChain struct {
 type EscalationChainInput struct {
 	// Description Omit it on an update to keep it.
 	Description *string `json:"description,omitempty"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Name Unique in the Organization, ignoring case.
 	Name string `json:"name"`
@@ -6788,6 +6809,9 @@ type Integration struct {
 	IngestUrl      *string                      `json:"ingest_url,omitempty"`
 	LastSnapshotAt nullable.Nullable[time.Time] `json:"last_snapshot_at,omitempty"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Name Unique in the Organization.
 	Name string `json:"name"`
 
@@ -6863,6 +6887,9 @@ type IntegrationBase struct {
 	Description            *string                       `json:"description,omitempty"`
 	DuplicateWindowSeconds int                           `json:"duplicate_window_seconds"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Name Unique in the Organization.
 	Name string `json:"name"`
 
@@ -6880,6 +6907,9 @@ type IntegrationInput struct {
 	Description            *string                        `json:"description,omitempty"`
 	DuplicateWindowSeconds int                            `json:"duplicate_window_seconds"`
 	Heartbeat              HeartbeatSettingsInput         `json:"heartbeat"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Name Unique in the Organization.
 	Name string `json:"name"`
@@ -7014,10 +7044,13 @@ type LinkRule struct {
 	Etag *string `json:"etag,omitempty"`
 
 	// Id Opaque public identifier (`public_id`): a type prefix of one or two letters followed by 12 random characters of Crockford base32 (`0`–`9` and `A`–`Z` without `I`, `L`, `O` and `U`; 60 bits), such as `AGK7M3QX9P2RTA` for an Alert Group. Prefixes use the same letters and differ per type: `AG` Alert Group, `AE` Audit log entry, `AK` Account link, `AR` Account link request, `CA` call through a Notification gateway, `CN` Connection, `CR` check run, `DE` delivery event, `DS` Destination, `EC` Escalation chain, `ER` run of an Escalation chain, `GC` contact at a Notification gateway, `KR` Link rule, `NE` Note, `NK` Integration token, `NT` Integration, `PT` Personal access token, `RG` Organization, `RQ` record of the Request log, `RT` Route, `RY` Rotation layer, `SA` Service account, `SC` Schedule, `SN` session, `SR` User, `SS` Stored Snapshot, `ST` Service account token, `TB` Lookup table, `TE` Timeline entry, `TM` Team, `VR` Override. Responses always carry the canonical upper-case form. Input is case-insensitive and normalized before lookup — `O` reads as `0`, `I` and `L` as `1` — so the pattern also admits lower case and those letters. People refer to Alert Groups by `#N`, never by `public_id`.
-	Id       PublicId      `json:"id"`
-	Matchers []Matcher     `json:"matchers"`
-	Name     string        `json:"name"`
-	Scope    LinkRuleScope `json:"scope"`
+	Id PublicId `json:"id"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Matchers  []Matcher                 `json:"matchers"`
+	Name      string                    `json:"name"`
+	Scope     LinkRuleScope             `json:"scope"`
 
 	// UrlTemplate Go template that may call `lookup table key column`.
 	UrlTemplate string `json:"url_template"`
@@ -7025,9 +7058,11 @@ type LinkRule struct {
 
 // LinkRuleBase defines model for LinkRuleBase.
 type LinkRuleBase struct {
-	Matchers []Matcher     `json:"matchers"`
-	Name     string        `json:"name"`
-	Scope    LinkRuleScope `json:"scope"`
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Matchers  []Matcher                 `json:"matchers"`
+	Name      string                    `json:"name"`
+	Scope     LinkRuleScope             `json:"scope"`
 
 	// UrlTemplate Go template that may call `lookup table key column`.
 	UrlTemplate string `json:"url_template"`
@@ -7101,6 +7136,9 @@ type LookupTable struct {
 	// Id Opaque public identifier (`public_id`): a type prefix of one or two letters followed by 12 random characters of Crockford base32 (`0`–`9` and `A`–`Z` without `I`, `L`, `O` and `U`; 60 bits), such as `AGK7M3QX9P2RTA` for an Alert Group. Prefixes use the same letters and differ per type: `AG` Alert Group, `AE` Audit log entry, `AK` Account link, `AR` Account link request, `CA` call through a Notification gateway, `CN` Connection, `CR` check run, `DE` delivery event, `DS` Destination, `EC` Escalation chain, `ER` run of an Escalation chain, `GC` contact at a Notification gateway, `KR` Link rule, `NE` Note, `NK` Integration token, `NT` Integration, `PT` Personal access token, `RG` Organization, `RQ` record of the Request log, `RT` Route, `RY` Rotation layer, `SA` Service account, `SC` Schedule, `SN` session, `SR` User, `SS` Stored Snapshot, `ST` Service account token, `TB` Lookup table, `TE` Timeline entry, `TM` Team, `VR` Override. Responses always carry the canonical upper-case form. Input is case-insensitive and normalized before lookup — `O` reads as `0`, `I` and `L` as `1` — so the pattern also admits lower case and those letters. People refer to Alert Groups by `#N`, never by `public_id`.
 	Id PublicId `json:"id"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Name Unique in the Organization; Link rule templates call `lookup` with it.
 	Name string `json:"name"`
 }
@@ -7113,6 +7151,9 @@ type LookupTableBase struct {
 
 	// Entries Rows. The keys of `values` must be exactly `columns` (`422` otherwise).
 	Entries []LookupEntry `json:"entries"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Name Unique in the Organization; Link rule templates call `lookup` with it.
 	Name string `json:"name"`
@@ -7221,7 +7262,10 @@ type MattermostConnection struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as read. The password is a Secret.
 	Proxy     ProxyConfig              `json:"proxy"`
@@ -7235,7 +7279,10 @@ type MattermostConnectionType string
 // MattermostConnectionBase defines model for MattermostConnectionBase.
 type MattermostConnectionBase struct {
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
-	Limiter   Limiter                      `json:"limiter"`
+	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string]    `json:"managed_by,omitempty"`
 	Name      string                       `json:"name"`
 	ServerUrl string                       `json:"server_url"`
 	Type      MattermostConnectionBaseType `json:"type"`
@@ -7270,7 +7317,10 @@ type MattermostConnectionInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as written. Omitting `password` keeps the stored one; `null` clears it.
 	Proxy     ProxyConfigInput              `json:"proxy"`
@@ -7301,6 +7351,9 @@ type MattermostDestination struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries in order, each with what it mentions now.
 	MentionEntries []MentionEntry `json:"mention_entries"`
@@ -7342,6 +7395,9 @@ type MattermostDestinationInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries (C-28.FR-1, FR-2), in order, each a target and the Loud events it applies to; omitted on create is none, which mentions nobody, and omitted on an update keeps them. A target the Destination's Connection cannot mention is refused with `422` `mention_unsupported` at `/mention_entries/{i}/target` — Mattermost has no `everyone` — and an entry whose target equals a stored one is kept whatever the Connection can mention now. An unknown or deleted User or Team is refused with `unknown_id` at its `user_id` or `team_id` unless the entry's target equals a stored one, and a target listed twice with `duplicate` at `/mention_entries/{i}/target`.
 	MentionEntries *[]MentionEntryInput `json:"mention_entries,omitempty"`
@@ -7440,6 +7496,12 @@ type MentionName string
 
 // MentionNotDeliveredReason Why a person whom a Mention entry named was not mentioned as their messenger mentions them (C-28.FR-3): they have no Account link in the Identity space of the Destination's Connection, so the message left them out (`no_account_link`), or the bridge does not declare `native_mentions` in its `info` — or Muster has read none yet — or their Account link has no marker, its `external_id` being longer than 512 characters or neither it nor the person having a display name, so the message named them by the plain name, which notifies nobody (`bridge_cannot_mention_people`, C-22.FR-16), or the message went through a bridge whose Mention line keeps only the whole Mentions that fit half of `limits.max_body_length` and left theirs out (`message_too_long`, C-12.FR-11). `message_too_long` is also the reason of a group, a Team mention or everyone in the chat that such a line left out, the only reason a Mention that names no one person is not delivered.
 type MentionNotDeliveredReason string
+
+// MentionPage A Page as a "Mention not delivered" names it in place of an entry, which a Page does not have (C-32.FR-9, C-12.FR-11): the number of its Escalation step and the name of its Escalation chain when the chain's run started, as the `paged` entry of the Timeline names them.
+type MentionPage struct {
+	ChainName string `json:"chain_name"`
+	Step      int    `json:"step"`
+}
 
 // MentionResolution What an entry mentions now for one Team, or for no Team.
 type MentionResolution struct {
@@ -7910,6 +7972,9 @@ type OidcSettings struct {
 	GroupsClaim   string             `json:"groups_claim"`
 	IssuerUrl     string             `json:"issuer_url"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The OIDC settings exist once and read null until a write sets it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Proxy Per-client proxy as read. The password is a Secret.
 	Proxy ProxyConfig `json:"proxy"`
 
@@ -7942,6 +8007,9 @@ type OidcSettingsBase struct {
 	GroupsClaim   string             `json:"groups_claim"`
 	IssuerUrl     string             `json:"issuer_url"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The OIDC settings exist once and read null until a write sets it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Scopes Scopes requested at sign-in and linking. Muster always adds `openid`, and `offline_access` when the IdP's discovery lists it in `scopes_supported` or publishes no `scopes_supported`; when Muster requests it, allow `offline_access` for the Muster client at the IdP. Without an offline token users are not re-checked in the background, OIDC sessions end after `auth.oidc_fallback_session_lifetime`, and Personal access tokens follow `auth.oidc_token_grace`. The connection check shows the scopes a sign-in requests.
 	Scopes             *[]string `json:"scopes,omitempty"`
 	SkipTotpWithIdpMfa bool      `json:"skip_totp_with_idp_mfa"`
@@ -7971,6 +8039,9 @@ type OidcSettingsInput struct {
 	GroupMappings []OidcGroupMapping `json:"group_mappings"`
 	GroupsClaim   string             `json:"groups_claim"`
 	IssuerUrl     string             `json:"issuer_url"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The OIDC settings exist once and read null until a write sets it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Proxy Per-client proxy as written. Omitting `password` keeps the stored one; `null` clears it.
 	Proxy ProxyConfigInput `json:"proxy"`
@@ -8077,7 +8148,10 @@ type Organization struct {
 	// Id Opaque public identifier (`public_id`): a type prefix of one or two letters followed by 12 random characters of Crockford base32 (`0`–`9` and `A`–`Z` without `I`, `L`, `O` and `U`; 60 bits), such as `AGK7M3QX9P2RTA` for an Alert Group. Prefixes use the same letters and differ per type: `AG` Alert Group, `AE` Audit log entry, `AK` Account link, `AR` Account link request, `CA` call through a Notification gateway, `CN` Connection, `CR` check run, `DE` delivery event, `DS` Destination, `EC` Escalation chain, `ER` run of an Escalation chain, `GC` contact at a Notification gateway, `KR` Link rule, `NE` Note, `NK` Integration token, `NT` Integration, `PT` Personal access token, `RG` Organization, `RQ` record of the Request log, `RT` Route, `RY` Rotation layer, `SA` Service account, `SC` Schedule, `SN` session, `SR` User, `SS` Stored Snapshot, `ST` Service account token, `TB` Lookup table, `TE` Timeline entry, `TM` Team, `VR` Override. Responses always carry the canonical upper-case form. Input is case-insensitive and normalized before lookup — `O` reads as `0`, `I` and `L` as `1` — so the pattern also admits lower case and those letters. People refer to Alert Groups by `#N`, never by `public_id`.
 	Id             PublicId `json:"id"`
 	InstanceLabels []string `json:"instance_labels"`
-	Name           string   `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The Organization's settings are one object with one mark, null until a write sets it, whichever page of the web UI edits them.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// NotificationRules The Organization's default Notification rules (`organization.notification_rules`, C-31.FR-2; default: normal a Mention; important a Mention, a wait of 300 seconds and a Mention), which every User in the state `organization` follows at once; Users in `call`, `no_call` or `custom` keep their rules. Omit it on an update to keep it. Validated as `NotificationRuleSet` says, at `/notification_rules/...`; a call needs only an existing Notification gateway, never a contact. A change is recorded in the diff of `organization.updated` at `/notification_rules/normal` and `/notification_rules/important`. In 0.2.0 they change only through the API.
 	NotificationRules NotificationRuleSet `json:"notification_rules"`
@@ -8136,7 +8210,10 @@ type OrganizationBase struct {
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	CriticalIsUrgent *bool    `json:"critical_is_urgent,omitempty"`
 	InstanceLabels   []string `json:"instance_labels"`
-	Name             string   `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The Organization's settings are one object with one mark, null until a write sets it, whichever page of the web UI edits them.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// NotificationRules The Organization's default Notification rules (`organization.notification_rules`, C-31.FR-2; default: normal a Mention; important a Mention, a wait of 300 seconds and a Mention), which every User in the state `organization` follows at once; Users in `call`, `no_call` or `custom` keep their rules. Omit it on an update to keep it. Validated as `NotificationRuleSet` says, at `/notification_rules/...`; a call needs only an existing Notification gateway, never a contact. A change is recorded in the diff of `organization.updated` at `/notification_rules/normal` and `/notification_rules/important`. In 0.2.0 they change only through the API.
 	NotificationRules *NotificationRuleSet `json:"notification_rules,omitempty"`
@@ -8193,7 +8270,10 @@ type OrganizationInput struct {
 	// Deprecated: this property has been marked as deprecated upstream, but no `x-deprecated-reason` was set
 	CriticalIsUrgent *bool    `json:"critical_is_urgent,omitempty"`
 	InstanceLabels   []string `json:"instance_labels"`
-	Name             string   `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The Organization's settings are one object with one mark, null until a write sets it, whichever page of the web UI edits them.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// NotificationRules The Organization's default Notification rules (`organization.notification_rules`, C-31.FR-2; default: normal a Mention; important a Mention, a wait of 300 seconds and a Mention), which every User in the state `organization` follows at once; Users in `call`, `no_call` or `custom` keep their rules. Omit it on an update to keep it. Validated as `NotificationRuleSet` says, at `/notification_rules/...`; a call needs only an existing Notification gateway, never a contact. A change is recorded in the diff of `organization.updated` at `/notification_rules/normal` and `/notification_rules/important`. In 0.2.0 they change only through the API.
 	NotificationRules *NotificationRuleSet `json:"notification_rules,omitempty"`
@@ -8252,8 +8332,11 @@ type OutboundPolicy struct {
 	Denied []string `json:"denied"`
 
 	// Etag The same value as the `ETag` header; send it as `If-Match` on the next update. Lets a client update an item of a list without reading it again.
-	Etag   *string              `json:"etag,omitempty"`
-	Policy OutboundPolicyPolicy `json:"policy"`
+	Etag *string `json:"etag,omitempty"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The policy exists once and reads null until a write sets it; a write that changes only the mark leaves the policy that every replica applies as it is.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Policy    OutboundPolicyPolicy      `json:"policy"`
 }
 
 // OutboundPolicyPolicy defines model for OutboundPolicy.Policy.
@@ -8892,6 +8975,9 @@ type Route struct {
 	Id        PublicId `json:"id"`
 	IsDefault bool     `json:"is_default"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The Default route takes it like any Route.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Matchers Combined with AND. The Default route has none.
 	Matchers []Matcher `json:"matchers"`
 
@@ -8951,6 +9037,9 @@ type RouteInput struct {
 
 	// GroupKey Label names whose values split the Route's Alerts into Alert Groups. A missing label counts as an empty value.
 	GroupKey []string `json:"group_key"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it. The Default route takes it like any Route.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Matchers Combined with AND. The Default route has none.
 	Matchers []Matcher `json:"matchers"`
@@ -9106,7 +9195,10 @@ type Schedule struct {
 	// Id Opaque public identifier (`public_id`): a type prefix of one or two letters followed by 12 random characters of Crockford base32 (`0`–`9` and `A`–`Z` without `I`, `L`, `O` and `U`; 60 bits), such as `AGK7M3QX9P2RTA` for an Alert Group. Prefixes use the same letters and differ per type: `AG` Alert Group, `AE` Audit log entry, `AK` Account link, `AR` Account link request, `CA` call through a Notification gateway, `CN` Connection, `CR` check run, `DE` delivery event, `DS` Destination, `EC` Escalation chain, `ER` run of an Escalation chain, `GC` contact at a Notification gateway, `KR` Link rule, `NE` Note, `NK` Integration token, `NT` Integration, `PT` Personal access token, `RG` Organization, `RQ` record of the Request log, `RT` Route, `RY` Rotation layer, `SA` Service account, `SC` Schedule, `SN` session, `SR` User, `SS` Stored Snapshot, `ST` Service account token, `TB` Lookup table, `TE` Timeline entry, `TM` Team, `VR` Override. Responses always carry the canonical upper-case form. Input is case-insensitive and normalized before lookup — `O` reads as `0`, `I` and `L` as `1` — so the pattern also admits lower case and those letters. People refer to Alert Groups by `#N`, never by `public_id`.
 	Id   PublicId `json:"id"`
 	Main bool     `json:"main"`
-	Name string   `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the Schedule as code, such as `terraform`, or null when none does (C-33.FR-11); see `ScheduleInput`.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// NextGap The first gap within `schedule.gap_view` from the business clock's now, or null; a gap that has begun starts now, and one that lasts beyond the view ends with it.
 	NextGap nullable.Nullable[ScheduleGap] `json:"next_gap,omitempty"`
@@ -9138,6 +9230,9 @@ type ScheduleInput struct {
 
 	// Main True makes the Schedule its Team's main Schedule, whose On-call is the Team's; the first Schedule of a Team is main. False on the main Schedule is refused with `422` `unsupported`: mark another one main instead.
 	Main *bool `json:"main,omitempty"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Name Unique in the Team, ignoring case.
 	Name string `json:"name"`
@@ -9537,7 +9632,10 @@ type SlackConnection struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as read. The password is a Secret.
 	Proxy ProxyConfig `json:"proxy"`
@@ -9568,9 +9666,12 @@ type SlackConnectionBase struct {
 	EventMode SlackEventMode `json:"event_mode"`
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
-	Limiter Limiter                 `json:"limiter"`
-	Name    string                  `json:"name"`
-	Type    SlackConnectionBaseType `json:"type"`
+	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
+	Type      SlackConnectionBaseType   `json:"type"`
 }
 
 // SlackConnectionBaseType defines model for SlackConnectionBase.Type.
@@ -9611,7 +9712,10 @@ type SlackConnectionInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as written. Omitting `password` keeps the stored one; `null` clears it.
 	Proxy ProxyConfigInput `json:"proxy"`
@@ -9648,6 +9752,9 @@ type SlackDestination struct {
 
 	// Limiter `destination.slack.limiter`: the form proposes 30 requests per minute, sends and edits together.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries in order, each with what it mentions now.
 	MentionEntries []MentionEntry `json:"mention_entries"`
@@ -9689,6 +9796,9 @@ type SlackDestinationInput struct {
 
 	// Limiter `destination.slack.limiter`: the form proposes 30 requests per minute, sends and edits together.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries (C-28.FR-1, FR-2), in order, each a target and the Loud events it applies to; omitted on create is none, which mentions nobody, and omitted on an update keeps them. A target the Destination's Connection cannot mention is refused with `422` `mention_unsupported` at `/mention_entries/{i}/target` — Slack has no `all` and no `everyone`, and takes groups and Teams only while the last check of its Connection found `usergroups:read`, a group with its `group_id` — and an entry whose target equals a stored one is kept whatever the Connection can mention now. An unknown or deleted User or Team is refused with `unknown_id` at its `user_id` or `team_id` unless the entry's target equals a stored one, and a target listed twice with `duplicate` at `/mention_entries/{i}/target`.
 	MentionEntries *[]MentionEntryInput `json:"mention_entries,omitempty"`
@@ -9941,6 +10051,9 @@ type Team struct {
 	// IdpEntries The groups of the identity provider whose people are in the Team, matched as the entries of the Role mapping are. At every OIDC sign-in and every successful background re-check a User joins the Team when an entry matches them and leaves it when they are in it only through entries that no longer match; a person added by hand is never taken out. A change applies to each User at their next sign-in or re-check. Omit it on an update to keep the entries; a creation without it has none.
 	IdpEntries []TeamIdpEntry `json:"idp_entries"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// Matchers The Team matchers (C-25.FR-5), in the syntax of Route Matchers on any label; each is enough on its own, so an Alert that any one of them picks belongs to the Team. Replaced as a whole; omit it on an update to keep it. An expression that is not RE2 is refused with `422` `invalid_regex` at `/matchers/{i}/value`.
 	Matchers []Matcher `json:"matchers"`
 
@@ -9988,6 +10101,9 @@ type TeamInput struct {
 
 	// IdpEntries The groups of the identity provider whose people are in the Team, matched as the entries of the Role mapping are. At every OIDC sign-in and every successful background re-check a User joins the Team when an entry matches them and leaves it when they are in it only through entries that no longer match; a person added by hand is never taken out. A change applies to each User at their next sign-in or re-check. Omit it on an update to keep the entries; a creation without it has none.
 	IdpEntries *[]TeamIdpEntry `json:"idp_entries,omitempty"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// Matchers The Team matchers (C-25.FR-5), in the syntax of Route Matchers on any label; each is enough on its own, so an Alert that any one of them picks belongs to the Team. Replaced as a whole; omit it on an update to keep it. An expression that is not RE2 is refused with `422` `invalid_regex` at `/matchers/{i}/value`.
 	Matchers *[]Matcher `json:"matchers,omitempty"`
@@ -10179,7 +10295,10 @@ type TelegramConnection struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as read. The password is a Secret.
 	Proxy      ProxyConfig                  `json:"proxy"`
@@ -10200,7 +10319,10 @@ type TelegramConnectionBase struct {
 	BotApiBaseUrl string `json:"bot_api_base_url"`
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
-	Limiter    Limiter                    `json:"limiter"`
+	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy  nullable.Nullable[string]  `json:"managed_by,omitempty"`
 	Name       string                     `json:"name"`
 	Type       TelegramConnectionBaseType `json:"type"`
 	UpdateMode TelegramUpdateMode         `json:"update_mode"`
@@ -10239,7 +10361,10 @@ type TelegramConnectionInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
-	Name    string  `json:"name"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+	Name      string                    `json:"name"`
 
 	// Proxy Per-client proxy as written. Omitting `password` keeps the stored one; `null` clears it.
 	Proxy      ProxyConfigInput            `json:"proxy"`
@@ -10279,6 +10404,9 @@ type TelegramDestination struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries in order, each with what it mentions now.
 	MentionEntries []MentionEntry `json:"mention_entries"`
@@ -10320,6 +10448,9 @@ type TelegramDestinationInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries (C-28.FR-1, FR-2), in order, each a target and the Loud events it applies to; omitted on create is none, which mentions nobody, and omitted on an update keeps them. A target the Destination's Connection cannot mention is refused with `422` `mention_unsupported` at `/mention_entries/{i}/target` — Telegram takes only people and the On-call — and an entry whose target equals a stored one is kept whatever the Connection can mention now. An unknown or deleted User or Team is refused with `unknown_id` at its `user_id` or `team_id` unless the entry's target equals a stored one, and a target listed twice with `duplicate` at `/mention_entries/{i}/target`.
 	MentionEntries *[]MentionEntryInput `json:"mention_entries,omitempty"`
@@ -10561,7 +10692,7 @@ type TimelineDeliveryEntry struct {
 	Kind     TimelineDeliveryEntryKind `json:"kind"`
 	Loudness Loudness                  `json:"loudness"`
 
-	// Mention For `mention_not_delivered` only, the person whom a Mention entry named and the delivered Loud message did not mention as their messenger mentions them (C-28.FR-3), or the group, Team mention or everyone in the chat that a bridge's Mention line left out for length (C-12.FR-11); nothing was written in the Thread for it.
+	// Mention For `mention_not_delivered` only, the person whom a Mention entry named and the delivered Loud message did not mention as their messenger mentions them (C-28.FR-3), or the group, Team mention or everyone in the chat that a bridge's Mention line left out for length (C-12.FR-11), that of a Page's Thread reply included; nothing was written in the Thread for it.
 	Mention *UndeliveredMention `json:"mention,omitempty"`
 
 	// Mentions Mentions the delivery event carried (see the Loud and Quiet table of delivery events).
@@ -10827,16 +10958,19 @@ type TotpStatus struct {
 // Transport How a Command or change reached Muster. `bridge` marks presses and Text commands through a Bridge Connection; `slack` marks presses through a Slack Connection; `gateway` marks an Acknowledge from a call through a Notification gateway; `cli` marks audited CLI commands (`--actor`); `system` marks transitions Muster starts on its own.
 type Transport string
 
-// UndeliveredMention A person whom a Mention entry named for a Loud event and whom a delivered Loud message did not mention as their messenger mentions them (C-28.FR-3); or a group, a Team mention or everyone in the chat that a bridge's Mention line left out for length (C-12.FR-11), with `mention` in place of `user`. A Mention of a template's token (`{{ mention "here" }}`, a group's token), which no entry named, has neither `entry` nor `event`.
+// UndeliveredMention A person whom a Mention entry named for a Loud event and whom a delivered Loud message did not mention as their messenger mentions them (C-28.FR-3); or a group, a Team mention or everyone in the chat that a bridge's Mention line left out for length (C-12.FR-11), with `mention` in place of `user`. A Mention of a template's token (`{{ mention "here" }}`, a group's token), which no entry named, has neither `entry` nor `event`; nor has the Team mention or everyone in the chat that a Page named (C-32.FR-9), which has `page` in place of `entry`.
 type UndeliveredMention struct {
-	// Entry The entry that named the person or the Mention; absent for a template's token.
+	// Entry The entry that named the person or the Mention; absent for a template's token and for the Team mention or everyone of a Page.
 	Entry *MentionEntryRef `json:"entry,omitempty"`
 
-	// Event The Loud event the entry applied to; absent for a template's token.
+	// Event The Loud event the entry applied to; absent for a template's token and for the Team mention or everyone of a Page.
 	Event *MentionEvent `json:"event,omitempty"`
 
 	// Mention The group or everyone in the chat; absent for a person.
 	Mention *NamedMention `json:"mention,omitempty"`
+
+	// Page The Page whose Thread reply left out the Team mention or everyone in the chat that it named; absent for any other Mention.
+	Page *MentionPage `json:"page,omitempty"`
 
 	// Reason Why a person whom a Mention entry named was not mentioned as their messenger mentions them (C-28.FR-3): they have no Account link in the Identity space of the Destination's Connection, so the message left them out (`no_account_link`), or the bridge does not declare `native_mentions` in its `info` — or Muster has read none yet — or their Account link has no marker, its `external_id` being longer than 512 characters or neither it nor the person having a display name, so the message named them by the plain name, which notifies nobody (`bridge_cannot_mention_people`, C-22.FR-16), or the message went through a bridge whose Mention line keeps only the whole Mentions that fit half of `limits.max_body_length` and left theirs out (`message_too_long`, C-12.FR-11). `message_too_long` is also the reason of a group, a Team mention or everyone in the chat that such a line left out, the only reason a Mention that names no one person is not delivered.
 	Reason MentionNotDeliveredReason `json:"reason"`
@@ -11038,6 +11172,9 @@ type WebhookDestination struct {
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// MentionEntries The Mention entries in order, each with what it mentions now.
 	MentionEntries []MentionEntry `json:"mention_entries"`
 
@@ -11085,6 +11222,9 @@ type WebhookDestinationBase struct {
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
 
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
+
 	// MentionEntries The Mention entries (C-28.FR-1, FR-2), in order, each a target and the Loud events it applies to; omitted on create is none, which mentions nobody, and omitted on an update keeps them. A target the Destination's Connection cannot mention is refused with `422` `mention_unsupported` at `/mention_entries/{i}/target` — an outgoing webhook takes every target, as data — and an entry whose target equals a stored one is kept whatever the Connection can mention now. An unknown or deleted User or Team is refused with `unknown_id` at its `user_id` or `team_id` unless the entry's target equals a stored one, and a target listed twice with `duplicate` at `/mention_entries/{i}/target`.
 	MentionEntries *[]MentionEntryInput `json:"mention_entries,omitempty"`
 
@@ -11115,6 +11255,9 @@ type WebhookDestinationInput struct {
 
 	// Limiter A rate limit of `limit` calls per `per_seconds`.
 	Limiter Limiter `json:"limiter"`
+
+	// ManagedBy The name of the tool that keeps the object as code, such as `terraform`, or null when none does (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be refused. Omitted on a creation, none; omitted on an update, kept; `null` clears it. Reads always carry it.
+	ManagedBy nullable.Nullable[string] `json:"managed_by,omitempty"`
 
 	// MentionEntries The Mention entries (C-28.FR-1, FR-2), in order, each a target and the Loud events it applies to; omitted on create is none, which mentions nobody, and omitted on an update keeps them. A target the Destination's Connection cannot mention is refused with `422` `mention_unsupported` at `/mention_entries/{i}/target` — an outgoing webhook takes every target, as data — and an entry whose target equals a stored one is kept whatever the Connection can mention now. An unknown or deleted User or Team is refused with `unknown_id` at its `user_id` or `team_id` unless the entry's target equals a stored one, and a target listed twice with `duplicate` at `/mention_entries/{i}/target`.
 	MentionEntries *[]MentionEntryInput `json:"mention_entries,omitempty"`

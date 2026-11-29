@@ -1,7 +1,7 @@
 openapi: 3.1.2
 info:
   title: Muster API
-  version: 0.1.4 # x-release-please-version
+  version: 0.2.0 # x-release-please-version
   summary: Muster L1 API
   description: |-
     Spec-first contract of Muster L1: alert grouping and on-call after Alertmanager.
@@ -18,8 +18,8 @@ info:
 
     During 0.x, `0.N` is layer N of Muster (L1 is `0.1.x`) and a breaking change comes only with a new minor version, whose release notes say what to change; from 1.0 `/api/v1` is stable and a removal is announced one minor release in advance.
   license:
-    name: AGPL-3.0-only
-    identifier: AGPL-3.0-only
+    name: MIT
+    identifier: MIT
 servers:
 - url: '{public_url}/api/v1'
   description: App listener (`MUSTER_PUBLIC_URL`), the address for people.
@@ -11517,6 +11517,21 @@ components:
             user is created.'
         skip_totp_with_idp_mfa:
           type: boolean
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it. The OIDC settings exist once and read
+            null until a write sets it.
+          example: terraform
     OidcWarning:
       type: object
       required:
@@ -12064,6 +12079,21 @@ components:
             `organization.updated` at `/notification_rules/normal` and `/notification_rules/important`. In 0.2.0 they
             change only through the API.'
           $ref: '#/components/schemas/NotificationRuleSet'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it. The Organization's settings are one
+            object with one mark, null until a write sets it, whichever page of the web UI edits them.
+          example: terraform
     Organization:
       allOf:
       - $ref: '#/components/schemas/OrganizationBase'
@@ -12147,6 +12177,22 @@ components:
           description: Denied networks, host names and domains. A denied entry always wins.
           items:
             type: string
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it. The policy exists once and reads null
+            until a write sets it; a write that changes only the mark leaves the policy that every replica applies as
+            it is.
+          example: terraform
         always_blocked:
           type: array
           readOnly: true
@@ -12361,6 +12407,20 @@ components:
         duplicate_window_seconds:
           type: integer
           minimum: 1
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     Integration:
       allOf:
       - $ref: '#/components/schemas/IntegrationBase'
@@ -12984,6 +13044,20 @@ components:
             call the messenger.
           items:
             $ref: '#/components/schemas/TeamMentionInput'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     TeamIdpEntry:
       type: object
       description: An identity provider entry of a Team.
@@ -13479,6 +13553,20 @@ components:
           description: From the lowest to the highest; at most 20, else `422` `out_of_range` at `/rotation_layers`.
           items:
             $ref: '#/components/schemas/RotationLayerInput'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     Schedule:
       type: object
       required:
@@ -13526,6 +13614,13 @@ components:
           description: From the lowest to the highest.
           items:
             $ref: '#/components/schemas/RotationLayer'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          description: The name of the tool that keeps the Schedule as code, such as `terraform`, or null when none does
+            (C-33.FR-11); see `ScheduleInput`.
+          example: terraform
         created_at:
           type: string
           format: date-time
@@ -14103,6 +14198,21 @@ components:
             type: string
         policy:
           $ref: '#/components/schemas/RoutePolicy'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it. The Default route takes it like any
+            Route.
+          example: terraform
     PublicId:
       type: string
       pattern: ^[A-HJKMNP-TV-Za-hjkmnp-tv-z]{1,2}[0-9A-TV-Za-tv-z]{12}$
@@ -15940,8 +16050,8 @@ components:
           mention:
             description: For `mention_not_delivered` only, the person whom a Mention entry named and the delivered Loud
               message did not mention as their messenger mentions them (C-28.FR-3), or the group, Team mention or
-              everyone in the chat that a bridge's Mention line left out for length (C-12.FR-11); nothing was written
-              in the Thread for it.
+              everyone in the chat that a bridge's Mention line left out for length (C-12.FR-11), that of a Page's
+              Thread reply included; nothing was written in the Thread for it.
             $ref: '#/components/schemas/UndeliveredMention'
     TimelineSystemEntry:
       allOf:
@@ -16528,6 +16638,20 @@ components:
           format: uri
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     MattermostConnection:
       allOf:
       - $ref: '#/components/schemas/MattermostConnectionBase'
@@ -16626,6 +16750,20 @@ components:
           $ref: '#/components/schemas/TelegramUpdateMode'
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     TelegramConnection:
       allOf:
       - $ref: '#/components/schemas/TelegramConnectionBase'
@@ -16713,6 +16851,20 @@ components:
           $ref: '#/components/schemas/BridgeEventDelivery'
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     BridgeConnection:
       allOf:
       - $ref: '#/components/schemas/BridgeConnectionBase'
@@ -16883,6 +17035,20 @@ components:
           $ref: '#/components/schemas/SlackEventMode'
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     SlackConnection:
       allOf:
       - $ref: '#/components/schemas/SlackConnectionBase'
@@ -18171,6 +18337,20 @@ components:
             replaced as a whole.
           items:
             $ref: '#/components/schemas/EscalationStepInput'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     EscalationChainRouteReferrer:
       type: object
       required:
@@ -18294,6 +18474,13 @@ components:
           description: What the chain cannot do — `pages_nobody` first — then what its steps cannot do, by step.
           items:
             $ref: '#/components/schemas/EscalationChainWarning'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          description: The name of the tool that keeps the chain as code, such as `terraform`, or null when none does
+            (C-33.FR-11); see `EscalationChainInput`.
+          example: terraform
         created_at:
           type: string
           format: date-time
@@ -18402,7 +18589,8 @@ components:
         mention as their messenger mentions them (C-28.FR-3); or a group, a Team mention or everyone in the chat that a
         bridge''s Mention line left out for length (C-12.FR-11), with `mention` in place of `user`. A Mention of a
         template''s token (`{{ mention "here" }}`, a group''s token), which no entry named, has neither `entry` nor
-        `event`.'
+        `event`; nor has the Team mention or everyone in the chat that a Page named (C-32.FR-9), which has `page` in
+        place of `entry`.'
       required:
       - reason
       properties:
@@ -18413,13 +18601,33 @@ components:
           description: The group or everyone in the chat; absent for a person.
           $ref: '#/components/schemas/NamedMention'
         entry:
-          description: The entry that named the person or the Mention; absent for a template's token.
+          description: The entry that named the person or the Mention; absent for a template's token and for the Team
+            mention or everyone of a Page.
           $ref: '#/components/schemas/MentionEntryRef'
         event:
-          description: The Loud event the entry applied to; absent for a template's token.
+          description: The Loud event the entry applied to; absent for a template's token and for the Team mention or
+            everyone of a Page.
           $ref: '#/components/schemas/MentionEvent'
+        page:
+          description: The Page whose Thread reply left out the Team mention or everyone in the chat that it named;
+            absent for any other Mention.
+          $ref: '#/components/schemas/MentionPage'
         reason:
           $ref: '#/components/schemas/MentionNotDeliveredReason'
+    MentionPage:
+      type: object
+      description: 'A Page as a "Mention not delivered" names it in place of an entry, which a Page does not have
+        (C-32.FR-9, C-12.FR-11): the number of its Escalation step and the name of its Escalation chain when the
+        chain''s run started, as the `paged` entry of the Timeline names them.'
+      required:
+      - step
+      - chain_name
+      properties:
+        step:
+          type: integer
+          minimum: 1
+        chain_name:
+          type: string
     MentionWarning:
       type: object
       description: 'A warning of a Destination about a person and an entry whose latest "Mention not delivered" is not
@@ -18816,6 +19024,20 @@ components:
           $ref: '#/components/schemas/DestinationButtonSet'
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     TelegramDestinationInput:
       type: object
       description: A Telegram Destination is configured by its channel only; Muster finds the channel's discussion group
@@ -18873,6 +19095,20 @@ components:
           $ref: '#/components/schemas/DestinationButtonSet'
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     BridgeDestinationInput:
       type: object
       description: A Bridge Destination (C-22.FR-3) is a channel of the bridge's messenger, named by its id. Saving it
@@ -18935,6 +19171,20 @@ components:
           description: '`destination.bridge.limiter`: the form proposes 30 requests per minute, sends and edits
             together, or half of the Connection''s `info.limits.send_per_second_per_channel` when its info has it.'
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     SlackDestinationInput:
       type: object
       description: A Slack Destination (C-24.FR-3) is a public or private channel of its Slack Connection's workspace,
@@ -18998,6 +19248,20 @@ components:
         limiter:
           description: '`destination.slack.limiter`: the form proposes 30 requests per minute, sends and edits together.'
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     WebhookDestinationBase:
       type: object
       required:
@@ -19055,6 +19319,20 @@ components:
           $ref: '#/components/schemas/NullablePublicId'
         limiter:
           $ref: '#/components/schemas/Limiter'
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     DestinationReadFields:
       type: object
       required:
@@ -19689,6 +19967,20 @@ components:
           items:
             $ref: '#/components/schemas/LookupEntry'
           description: Rows. The keys of `values` must be exactly `columns` (`422` otherwise).
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
       description: A table of keys and columns. A template reads one cell with `lookup "<table>" <key> "<column>"`, for example
         `lookup "grafana" .Labels.cluster "datasource_uid"`. The built-in "Explore" rule uses a table with the columns `address`
         and `datasource_uid`, one row per environment or cluster.
@@ -19760,6 +20052,20 @@ components:
         url_template:
           type: string
           description: Go template that may call `lookup table key column`.
+        managed_by:
+          type:
+          - string
+          - 'null'
+          maxLength: 32
+          pattern: '^[a-z0-9][a-z0-9._-]{0,31}$'
+          x-unprocessable: true
+          description: The name of the tool that keeps the object as code, such as `terraform`, or null when none does
+            (C-33.FR-11) — 1 to 32 characters, lowercase letters, digits, `.`, `_` and `-`, starting with a letter or a
+            digit; another value is refused with `422` `invalid_format` at `/managed_by`. A mark only, recorded in the
+            Audit log like any field; the mark itself changes no behaviour of Muster and never causes a write to be
+            refused. Omitted on a creation, none;
+            omitted on an update, kept; `null` clears it. Reads always carry it.
+          example: terraform
     LinkRule:
       allOf:
       - $ref: '#/components/schemas/LinkRuleBase'
