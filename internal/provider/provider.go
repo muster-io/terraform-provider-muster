@@ -194,9 +194,17 @@ func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
 		newOrganizationResource,
 		newOutboundPolicyResource,
 		newOidcSettingsResource,
+		newIntegrationResource,
+		newIntegrationTokenResource,
+		newMattermostConnectionResource,
+		newTelegramConnectionResource,
+		newBridgeConnectionResource,
+		newSlackConnectionResource,
 	}
 }
 
 func (p *musterProvider) DataSources(context.Context) []func() datasource.DataSource {
-	return nil
+	return []func() datasource.DataSource{
+		newConnectionDataSource,
+	}
 }

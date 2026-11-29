@@ -316,7 +316,7 @@ func TestProvider_metadataAndSchema(t *testing.T) {
 	if !ok || !token.IsSensitive() || !token.IsOptional() || !schemaResp.Schema.Attributes["endpoint"].IsOptional() {
 		t.Fatalf("schema %+v", schemaResp.Schema.Attributes)
 	}
-	if len(p.Resources(ctx)) != 3 || len(p.DataSources(ctx)) != 0 {
+	if len(p.Resources(ctx)) != 9 || len(p.DataSources(ctx)) != 1 {
 		t.Fatalf("%d resources and %d data sources registered", len(p.Resources(ctx)), len(p.DataSources(ctx)))
 	}
 }
