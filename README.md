@@ -3,18 +3,16 @@
 The Terraform and OpenTofu provider of [Muster](https://github.com/muster-io/muster), the self-hosted alert grouping
 and on-call service that sits after Alertmanager: it keeps Muster's configuration as code, through Muster's API.
 
-Work in progress: this release has the provider's configuration and no resources yet. The resources and data sources
-come with the next releases; the documentation in [`docs/`](docs/index.md) is what the Registries will show.
-
 ## Installation
 
-Once released, the provider is published in the Terraform Registry and the OpenTofu Registry as `muster-io/muster`:
+The provider is published in the Terraform Registry and in the OpenTofu Registry as `muster-io/muster`:
 
 ```terraform
 terraform {
   required_providers {
     muster = {
-      source = "muster-io/muster"
+      source  = "muster-io/muster"
+      version = "~> 0.1"
     }
   }
 }
@@ -22,7 +20,26 @@ terraform {
 provider "muster" {}
 ```
 
-`terraform init` or `tofu init` installs it.
+`terraform init` installs it from the Terraform Registry, `tofu init` from the OpenTofu Registry; each verifies the
+signature of the release (see [Verifying releases](#verifying-releases)).
+
+## Documentation
+
+The documentation is on the provider's page in the
+[Terraform Registry](https://registry.terraform.io/providers/muster-io/muster/latest/docs) and in the
+[OpenTofu Registry](https://search.opentofu.org/provider/muster-io/muster/latest), made from [`docs/`](docs/index.md):
+a page for every resource and data source, with an example and its import, and the guides:
+
+- [Getting started](docs/guides/getting-started.md): the Service account with the Admin Role and its token,
+  `MUSTER_ENDPOINT` and `MUSTER_TOKEN`, and the first `terraform apply` of an Integration and its token.
+- [Secrets](docs/guides/secrets.md): the two ways of setting every Secret, the CLI versions they need, and every Secret
+  and value shown once, by resource.
+- [Managed by](docs/guides/managed-by.md): what Muster's web UI does with the `managed_by` mark, and how the objects
+  that exist once are adopted and forgotten.
+- [Compatibility](docs/guides/compatibility.md): the versions of Muster, Terraform and OpenTofu that each release works
+  with.
+
+[`examples/complete/main.tf`](examples/complete/main.tf) uses every resource and data source in one configuration.
 
 ## Configuration
 
@@ -48,6 +65,33 @@ Admin Role".
   `*_wo` attributes need. The sensitive attributes of Secrets also work on older CLIs, which are tested only for
   refusing the write-only ones.
 
+Each release's notes name the Muster versions it works with; [Compatibility](docs/guides/compatibility.md) lists them
+for every release.
+
+## Verifying releases
+
+Every release on GitHub has one zip per platform, `terraform-provider-muster_<version>_manifest.json` for the
+Registries, `terraform-provider-muster_<version>_SHA256SUMS` with the checksums of the zips and the manifest, and
+`terraform-provider-muster_<version>_SHA256SUMS.sig`, a detached signature of `SHA256SUMS` made with the project's RSA
+key of 4096 bits, "Muster Authors". `terraform init` and `tofu init` check the signature with the public key that the
+Registries hold. To check a release by hand, save the public key below as `muster-authors.asc`, then:
+
+```shell
+gpg --import muster-authors.asc
+gh release download v0.1.0 --repo muster-io/terraform-provider-muster --pattern '*SHA256SUMS*'
+gpg --verify terraform-provider-muster_0.1.0_SHA256SUMS.sig terraform-provider-muster_0.1.0_SHA256SUMS
+# gpg: Good signature from "Muster Authors …"
+sha256sum --check --ignore-missing terraform-provider-muster_0.1.0_SHA256SUMS
+# terraform-provider-muster_0.1.0_linux_amd64.zip: OK, for each zip downloaded next to it
+```
+
+The key ID that `gpg --verify` names is the one `terraform init` and `tofu init` report, such as
+`- Installed muster-io/muster v0.1.0 (self-signed, key ID …)`.
+
+The public key and its long key ID are published here with the first release, 0.1.0.
+
+<!-- maintainer: paste the armoured public key and its long key ID here -->
+
 ## Development
 
 [`AGENTS.md`](AGENTS.md) and [`CONTRIBUTING.md`](CONTRIBUTING.md) describe the repository, the Makefile and how a
@@ -59,7 +103,9 @@ make testacc
 test/muster-dev.sh down
 ```
 
-runs the acceptance tests.
+runs the acceptance tests. After a release, `test/registry-install.sh <version>` installs it from both Registries with
+`terraform init` and `tofu init` in empty directories and checks that each reports it as signed; `KEY_ID` makes it
+check the key ID too.
 
 ## Licence
 

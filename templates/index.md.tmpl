@@ -10,6 +10,24 @@ The Muster provider keeps the configuration of [Muster](https://github.com/muste
 writes Muster's objects through its API, with the token of a Service account that has the Admin Role. It works with
 Terraform and with OpenTofu.
 
+## Installation
+
+The provider is `muster-io/muster` in the Terraform Registry and in the OpenTofu Registry:
+
+```terraform
+terraform {
+  required_providers {
+    muster = {
+      source  = "muster-io/muster"
+      version = "~> 0.1"
+    }
+  }
+}
+```
+
+`terraform init` installs it from the Terraform Registry and `tofu init` from the OpenTofu Registry; each checks the
+signature of the release with the project's key (see [Verifying releases](#verifying-releases)).
+
 ## Example Usage
 
 {{ tffile "examples/provider/provider.tf" }}
@@ -37,5 +55,29 @@ status, which only the Admin Role may read, so the same call checks the token, i
 - **Terraform** 1.11 or newer, or **OpenTofu** 1.11 or newer: the write-only attributes (`*_wo`) of Secrets need them.
   The sensitive attributes of Secrets also work on older releases, which are not tested beyond a check that they
   refuse the write-only ones.
+
+The [Compatibility](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/compatibility) guide
+has the versions of each release.
+
+## Guides
+
+- [Getting started](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/getting-started): the
+  Service account and its token, the provider's configuration and a first Integration with its token.
+- [Secrets](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/secrets): the two ways of
+  setting a Secret, the CLI versions they need, and every Secret and value shown once, by resource.
+- [Managed by](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/managed-by): the mark that
+  Muster's web UI shows on the objects the provider manages, and the objects that exist once.
+- [Compatibility](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/compatibility): the
+  versions of Muster, Terraform and OpenTofu that each release works with.
+
+## Verifying releases
+
+Every release has `terraform-provider-muster_<version>_SHA256SUMS`, the checksums of its zips and of its Registry
+manifest, with a detached signature, `terraform-provider-muster_<version>_SHA256SUMS.sig`, made with the project's RSA
+key of 4096 bits, "Muster Authors". The Registries hold the public key, and `terraform init` and `tofu init` verify the
+signature by themselves: Terraform reports the install as `self-signed, key ID …` and OpenTofu as `signed, key ID …`.
+The public key and its key ID are in the
+[README](https://github.com/muster-io/terraform-provider-muster#verifying-releases), with the commands that check a
+release by hand.
 
 {{ .SchemaMarkdown | trimspace }}
