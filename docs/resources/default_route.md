@@ -38,7 +38,7 @@ resource "muster_default_route" "this" {
 - `message_labels` (List of String) With `own_message_labels`, the label names of the line of key labels of the Route's Root messages ("Labels in the message"), in order. Without it, Muster computes the list from the Group key and the Organization's settings, and the attribute is null. Left out, it keeps its value in Muster, which is read into the state.
 - `minimum_severity` (String) The Minimum severity: the lowest Severity level the Route gives its Alert Groups, `none`, `warning` or `critical`. A change applies at once to the Route's open Alert Groups. Left out, it keeps its value in Muster, which is read into the state.
 - `own_message_labels` (Boolean) Whether the Route has its own list of "Labels in the message", `message_labels`, which it then needs. Left out, it keeps its value in Muster, which is read into the state.
-- `owning_team_id` (String) The `public_id` of the Team that owns the Route, which only organizes and filters and never adds delivery. Left out, it keeps its value in Muster, which is read into the state.
+- `owning_team_id` (String) The `public_id` of the Team that owns the Route, which only organizes and filters and never adds delivery. Since null keeps the owner, the provider cannot clear it: clear it in the web UI or through the API. Left out, it keeps its value in Muster, which is read into the state.
 - `policy` (Attributes) The policy of the Route's Alert Groups and messages, each field of which keeps its value in Muster when the configuration leaves it out. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--policy))
 - `run_team_chains` (Boolean) "Run the Teams' Escalation chains", read with `deliver_to_teams`: whether the Escalation chains of the Alert Group's Teams run too. Left out, it keeps its value in Muster, which is read into the state.
 
@@ -112,9 +112,9 @@ Optional:
 
 Optional:
 
-- `ack_timeout_notice` (String) The notice of an Ack timeout. Null is Muster's default, the built-in template. Left out, it keeps its value in Muster, which is read into the state.
-- `line` (String) The line of an Alert Group in a list. Null is Muster's default, the built-in template. Left out, it keeps its value in Muster, which is read into the state.
-- `root_message` (String) The body of the Root message, from the environment and start time to the Alerts; its heading, links, notices, footer and buttons always come from Muster. Null is Muster's default, the built-in template. Left out, it keeps its value in Muster, which is read into the state.
+- `ack_timeout_notice` (String) The notice of an Ack timeout. Null is Muster's default, the built-in template; since null keeps the template, the provider cannot return to the built-in one: reset it in the web UI or through the API. Left out, it keeps its value in Muster, which is read into the state.
+- `line` (String) The line of an Alert Group in a list. Null is Muster's default, the built-in template; since null keeps the template, the provider cannot return to the built-in one: reset it in the web UI or through the API. Left out, it keeps its value in Muster, which is read into the state.
+- `root_message` (String) The body of the Root message, from the environment and start time to the Alerts; its heading, links, notices, footer and buttons always come from Muster. Null is Muster's default, the built-in template; since null keeps the template, the provider cannot return to the built-in one: reset it in the web UI or through the API. Left out, it keeps its value in Muster, which is read into the state.
 
 ## Import
 

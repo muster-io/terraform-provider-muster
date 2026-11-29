@@ -173,7 +173,8 @@ func routeAttributes(kept bool) map[string]schema.Attribute {
 	if kept {
 		groupKey = keptStringList(groupKey.MarkdownDescription)
 		owningTeam = keptString("The `public_id` of the Team that owns the Route, which only organizes and " +
-			"filters and never adds delivery.")
+			"filters and never adds delivery. Since null keeps the owner, the provider cannot clear it: clear it " +
+			"in the web UI or through the API.")
 		messageLabels = keptStringList(messageLabels.MarkdownDescription)
 		policy = keptObject("The policy of the Route's Alert Groups and messages, each field of which keeps its "+
 			"value in Muster when the configuration leaves it out.", routePolicyAttributes(kept))
@@ -245,6 +246,10 @@ func routePolicyAttributes(kept bool) map[string]schema.Attribute {
 		snooze.PlanModifiers = []planmodifier.List{listplanmodifier.UseStateForUnknown()}
 	}
 	template := func(description string) schema.Attribute {
+		if kept {
+			return str(description + " Null is Muster's default, the built-in template; since null keeps the " +
+				"template, the provider cannot return to the built-in one: reset it in the web UI or through the API.")
+		}
 		return str(description + " Null is Muster's default, the built-in template.")
 	}
 	return map[string]schema.Attribute{
