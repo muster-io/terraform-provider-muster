@@ -190,7 +190,11 @@ func problemText(e *client.Error) string {
 }
 
 func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
-	return nil
+	return []func() resource.Resource{
+		newOrganizationResource,
+		newOutboundPolicyResource,
+		newOidcSettingsResource,
+	}
 }
 
 func (p *musterProvider) DataSources(context.Context) []func() datasource.DataSource {
