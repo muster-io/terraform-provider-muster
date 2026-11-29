@@ -71,6 +71,9 @@ type connectionRead struct {
 type connectionVariant[M any] interface {
 	*M
 	common() *connectionCommon
+	// address is the address that Muster sends the bot token to, such as the server URL; null for a type without
+	// one.
+	address() types.String
 	// input is the request body of the planned model, with the shared fields.
 	input(ctx context.Context, shared connectionShared, c change, diags *diag.Diagnostics) gen.ConnectionInput
 	// fill sets the type's own attributes from the read, its Secrets kept from the model, which a refresh that reads
@@ -88,6 +91,8 @@ type connectionKind struct {
 	Limiter gen.Limiter
 	// Secrets are the Secrets of the type beside bot_token and the proxy's password, with their descriptions.
 	Secrets map[string]string
+	// Validate checks the configuration of the type, beside the write-only attributes; nil checks nothing more.
+	Validate func(ctx context.Context, config tfsdk.Config, diags *diag.Diagnostics)
 }
 
 // connectionSchema is the schema of a Connection resource: the shared attributes, the type's own ones and the pairs
@@ -288,6 +293,9 @@ func (r *connectionResource[M, P]) ValidateConfig(ctx context.Context, req resou
 		paths = append(paths, path.Root(name+"_wo"))
 	}
 	ValidateWriteOnly(ctx, req, resp, paths...)
+	if r.kind.Validate != nil {
+		r.kind.Validate(ctx, req.Config, &resp.Diagnostics)
+	}
 }
 
 func (r *connectionResource[M, P]) object(name types.String) Object {
@@ -407,13 +415,44 @@ func (r *connectionResource[M, P]) body(ctx context.Context, m *M, c change, dia
 	if l, ok := asObject[limiterModel](ctx, common.Limiter, diags); ok {
 		shared.Limiter = gen.Limiter{Limit: int(l.Limit.ValueInt64()), PerSeconds: int(l.PerSeconds.ValueInt64())}
 	}
-	if token, send := c.secret(ctx, path.Empty(), "bot_token", diags); send {
+	token, send := c.secret(ctx, path.Empty(), "bot_token", diags)
+	if !send && c.state != nil && !c.state.Raw.IsNull() {
+		var prior M
+		diags.Append(c.state.Get(ctx, &prior)...)
+		if addressChanged(P(m).address(), P(&prior).address()) {
+			token, send = configuredSecret(ctx, path.Empty(), "bot_token", c, diags)
+		}
+	}
+	if send {
 		shared.BotToken = &token
 	}
 	if diags.HasError() {
 		return gen.ConnectionInput{}
 	}
 	return P(m).input(ctx, shared, c, diags)
+}
+
+// addressChanged reports whether an update changes the address of a Connection, as urlOf compares them: Muster sends
+// a stored bot token only to the address it was entered for, so a new address needs the token again.
+func addressChanged(planned, prior types.String) bool {
+	return known(planned) && known(prior) &&
+		strings.TrimRight(planned.ValueString(), "/") != strings.TrimRight(prior.ValueString(), "/")
+}
+
+// configuredSecret is the Secret name under base that the configuration holds, whatever the version of its
+// write-only attribute: the planned sensitive value, or the write-only one; false when it holds neither.
+func configuredSecret(ctx context.Context, base path.Path, name string, c change, diags *diag.Diagnostics) (string,
+	bool) {
+	var planned, writeOnly types.String
+	diags.Append(c.plan.GetAttribute(ctx, base.AtName(name), &planned)...)
+	diags.Append(c.config.GetAttribute(ctx, base.AtName(name+"_wo"), &writeOnly)...)
+	switch {
+	case known(planned):
+		return planned.ValueString(), true
+	case known(writeOnly):
+		return writeOnly.ValueString(), true
+	}
+	return "", false
 }
 
 // store writes the read conn with its etag into state over the model m, the plan of a write or the prior state of a

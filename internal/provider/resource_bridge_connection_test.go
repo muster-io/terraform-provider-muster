@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 	helperresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/plancheck"
 	"github.com/hashicorp/terraform-plugin-testing/tfjsonpath"
@@ -51,6 +52,36 @@ func TestBridgeConnectionResource(t *testing.T) {
 	}
 }
 
+// TestBridgeConnectionResource_pushSecret: a push secret, either way, needs event_delivery push, which Muster
+// requires for it; left out, event_delivery is poll.
+func TestBridgeConnectionResource_pushSecret(t *testing.T) {
+	h := fakeHarness(t, "muster_bridge_connection", newFakeMuster(t))
+	base := map[string]any{"name": "br", "base_url": "http://bridge.example.org", "bot_token": "t"}
+	unknown := tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+	for _, refused := range []struct {
+		cfg  map[string]any
+		path string
+		want string
+	}{
+		{map[string]any{"push_secret": "whsec_x"}, "push_secret", `event_delivery is "poll"`},
+		{map[string]any{"event_delivery": "poll", "push_secret": "whsec_x"}, "push_secret", "needs event_delivery push"},
+		{map[string]any{"event_delivery": "poll", "push_secret_wo": "whsec_x", "push_secret_wo_version": 1},
+			"push_secret_wo", "remove push_secret_wo"},
+	} {
+		errorAt(t, h.validate(withConfig(base, refused.cfg), true), path.Root(refused.path), refused.want)
+	}
+	for _, accepted := range []map[string]any{
+		{"event_delivery": "push", "push_secret": "whsec_x"},
+		{"event_delivery": "push", "push_secret_wo": "whsec_x", "push_secret_wo_version": 1},
+		{"event_delivery": unknown, "push_secret": "whsec_x"},
+		{"event_delivery": "poll", "push_secret": unknown},
+		{"event_delivery": "poll"},
+		{},
+	} {
+		mustOK(t, h.validate(withConfig(base, accepted), true))
+	}
+}
+
 // The acceptance tests, against muster dev, on the fake bridge with the published second bot.
 
 const (
@@ -70,23 +101,37 @@ func pushSecret(t *testing.T) string {
 }
 
 func bridgeConfig(name, body string) string {
+	return bridgeConfigAt(name, fakeBridge, body)
+}
+
+// bridgeConfigAt is bridgeConfig with another base URL.
+func bridgeConfigAt(name, url, body string) string {
 	return acctest.ProviderConfig + fmt.Sprintf(`
 resource "muster_bridge_connection" "this" {
   name     = %q
   base_url = %q
 %s
 }
-`, name, fakeBridge, body)
+`, name, url, body)
 }
 
+// fakeBridgeByName is the fake bridge by another address than fakeBridge.
+const fakeBridgeByName = "http://localhost:18094"
+
 // TestAccBridgeConnection_basic: a Bridge Connection is created in poll with the sensitive bot_token, updated to push
-// with the sensitive push_secret and proxy.password, and returned to poll and the defaults, each write marked
-// managed_by terraform (C-33.FR-5, FR-7, FR-10, FR-13).
+// with the sensitive push_secret and proxy.password, moved to another base URL, which sends the bot token again, and
+// returned to poll and the defaults, each write marked managed_by terraform (C-33.FR-5, FR-7, FR-10, FR-13).
 func TestAccBridgeConnection_basic(t *testing.T) {
 	c := accTest(t)
 	name := "tf-acc-" + randomString(8)
 	var id string
 	token := fmt.Sprintf("  bot_token = %q\n", bridgeTokenB)
+	push := token + fmt.Sprintf(`
+  event_delivery = "push"
+  push_secret    = %q
+  limiter        = { limit = 20, per_seconds = 2 }
+  proxy          = { password = "tf-acc-%s" }
+`, pushSecret(t), randomString(10))
 	helperresource.Test(t, helperresource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		CheckDestroy:             connectionGone(t, c, &id),
@@ -107,12 +152,7 @@ func TestAccBridgeConnection_basic(t *testing.T) {
 				),
 			},
 			{
-				Config: bridgeConfig(name+"-b", token+fmt.Sprintf(`
-  event_delivery = "push"
-  push_secret    = %q
-  limiter        = { limit = 20, per_seconds = 2 }
-  proxy          = { password = "tf-acc-%s" }
-`, pushSecret(t), randomString(10))),
+				Config: bridgeConfig(name+"-b", push),
 				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectSensitiveValue(bridgeResource, tfjsonpath.New("push_secret")),
 				}},
@@ -128,6 +168,19 @@ func TestAccBridgeConnection_basic(t *testing.T) {
 				),
 			},
 			{
+				Config: bridgeConfigAt(name+"-b", fakeBridgeByName, push),
+				Check: helperresource.ComposeTestCheckFunc(
+					checkConnection(t, c, &id, func(conn map[string]any) error {
+						if conn["base_url"] != fakeBridgeByName || conn["event_delivery"] != "push" {
+							return fmt.Errorf("Connection %v", conn)
+						}
+						return nil
+					}),
+					expectChanges(t, c, &id, 2, "/bot_token"),
+					expectChanges(t, c, &id, 1, "/push_secret", "/proxy/password"),
+				),
+			},
+			{
 				Config: bridgeConfig(name, token),
 				Check: helperresource.ComposeTestCheckFunc(
 					checkConnection(t, c, &id, func(conn map[string]any) error {
@@ -138,6 +191,33 @@ func TestAccBridgeConnection_basic(t *testing.T) {
 					}),
 					secretsSet(t, c, &id, false, "push_secret", "proxy.password"),
 				),
+			},
+		},
+	})
+}
+
+// TestAccBridgeConnection_pushSecretInPoll: a push secret, either way, without event_delivery push fails validation
+// before any request, since Muster takes one only in push.
+func TestAccBridgeConnection_pushSecretInPoll(t *testing.T) {
+	accTest(t)
+	name := "tf-acc-" + randomString(8)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{
+				Config:      bridgeConfig(name, fmt.Sprintf("  bot_token = %q\n  push_secret = %q\n", bridgeTokenB, pushSecret(t))),
+				PlanOnly:    true,
+				ExpectError: spaced("A push secret needs event_delivery push"),
+			},
+			{
+				Config: bridgeConfig(name, fmt.Sprintf(`
+  bot_token              = %q
+  event_delivery         = "poll"
+  push_secret_wo         = %q
+  push_secret_wo_version = 1
+`, bridgeTokenB, pushSecret(t))),
+				PlanOnly:    true,
+				ExpectError: spaced("A push secret needs event_delivery push"),
 			},
 		},
 	})

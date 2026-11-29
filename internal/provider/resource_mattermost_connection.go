@@ -26,8 +26,12 @@ var mattermostConnectionSchema = connectionSchema(mattermostConnectionKind, "A M
 	"of a Mattermost server, which Mattermost Destinations post with (the Connection operations).",
 	map[string]schema.Attribute{
 		"server_url": schema.StringAttribute{Required: true, MarkdownDescription: "The Mattermost server's URL, " +
-			"such as `https://mattermost.example.org`."},
+			"such as `https://mattermost.example.org`." + newAddressNote},
 	})
+
+// newAddressNote is the note of the address that Muster sends the bot token to.
+const newAddressNote = " Muster sends the bot token only to the address it was entered for, so a change of it " +
+	"sends the configured bot token again, `bot_token_wo` whatever its version."
 
 func newMattermostConnectionResource() resource.Resource {
 	return &connectionResource[mattermostConnectionModel, *mattermostConnectionModel]{
@@ -36,6 +40,10 @@ func newMattermostConnectionResource() resource.Resource {
 
 func (m *mattermostConnectionModel) common() *connectionCommon {
 	return &m.connectionCommon
+}
+
+func (m *mattermostConnectionModel) address() types.String {
+	return m.ServerURL
 }
 
 func (m *mattermostConnectionModel) input(_ context.Context, s connectionShared, _ change,

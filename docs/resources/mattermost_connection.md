@@ -57,7 +57,7 @@ variable "proxy_password" {
 ### Required
 
 - `name` (String) The Connection's name, unique in the Organization.
-- `server_url` (String) The Mattermost server's URL, such as `https://mattermost.example.org`.
+- `server_url` (String) The Mattermost server's URL, such as `https://mattermost.example.org`. Muster sends the bot token only to the address it was entered for, so a change of it sends the configured bot token again, `bot_token_wo` whatever its version.
 
 ### Optional
 

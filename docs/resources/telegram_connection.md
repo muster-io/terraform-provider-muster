@@ -41,7 +41,7 @@ variable "telegram_bot_token" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `bot_api_base_url` (String) The URL of the Bot API server, with a path prefix if it has one. Defaults to `https://api.telegram.org`; a self-hosted Bot API server keeps the bot on that server only.
+- `bot_api_base_url` (String) The URL of the Bot API server, with a path prefix if it has one. Defaults to `https://api.telegram.org`; a self-hosted Bot API server keeps the bot on that server only. Muster sends the bot token only to the address it was entered for, so a change of it sends the configured bot token again, `bot_token_wo` whatever its version.
 - `bot_token` (String, Sensitive) The bot token, a Secret. Stored in the state and hidden in plans. Conflicts with `bot_token_wo`.
 - `bot_token_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) The bot token, a Secret. Write-only: never stored in the plan or the state; needs Terraform 1.11 or OpenTofu 1.11 or later. Sent on create and whenever `bot_token_wo_version` changes. Conflicts with `bot_token`.
 - `bot_token_wo_version` (Number) Change it to send `bot_token_wo` again.

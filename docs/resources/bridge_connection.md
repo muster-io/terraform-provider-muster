@@ -46,7 +46,7 @@ variable "bridge_push_secret" {
 
 ### Required
 
-- `base_url` (String) The bridge's URL, with a path prefix if it has one. A new one needs the bot token again.
+- `base_url` (String) The bridge's URL, with a path prefix if it has one. Muster sends the bot token only to the address it was entered for, so a change of it sends the configured bot token again, `bot_token_wo` whatever its version.
 - `name` (String) The Connection's name, unique in the Organization.
 
 ### Optional
@@ -59,8 +59,8 @@ variable "bridge_push_secret" {
 - `event_delivery` (String) How the Connection receives events: `poll`, Muster polls the bridge, or `push`, the bridge posts them to the Connection's callback address signed with the push secret. Defaults to `poll`.
 - `limiter` (Attributes) The rate limit of the Connection's requests: `limit` requests per `per_seconds` seconds. Left out, Muster's default for the type: 10 per 1 s. (see [below for nested schema](#nestedatt--limiter))
 - `proxy` (Attributes) The proxy of the Connection's requests. Left out, the Connection has none: the proxy is disabled, without a username and a password, and a proxy enabled elsewhere shows as a change that the next apply undoes. (see [below for nested schema](#nestedatt--proxy))
-- `push_secret` (String, Sensitive) The push secret, a Secret in the Standard Webhooks form `whsec_<base64 of the key>`, which signs the events the bridge posts in `push` event delivery; a save in `poll` clears it. Stored in the state and hidden in plans. Conflicts with `push_secret_wo`.
-- `push_secret_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) The push secret, a Secret in the Standard Webhooks form `whsec_<base64 of the key>`, which signs the events the bridge posts in `push` event delivery; a save in `poll` clears it. Write-only: never stored in the plan or the state; needs Terraform 1.11 or OpenTofu 1.11 or later. Sent on create and whenever `push_secret_wo_version` changes. Conflicts with `push_secret`.
+- `push_secret` (String, Sensitive) The push secret, a Secret in the Standard Webhooks form `whsec_<base64 of the key>`, which signs the events the bridge posts in `push` event delivery: set only with `event_delivery` `push`, which needs it; a save in `poll` clears it. Stored in the state and hidden in plans. Conflicts with `push_secret_wo`.
+- `push_secret_wo` (String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) The push secret, a Secret in the Standard Webhooks form `whsec_<base64 of the key>`, which signs the events the bridge posts in `push` event delivery: set only with `event_delivery` `push`, which needs it; a save in `poll` clears it. Write-only: never stored in the plan or the state; needs Terraform 1.11 or OpenTofu 1.11 or later. Sent on create and whenever `push_secret_wo_version` changes. Conflicts with `push_secret`.
 - `push_secret_wo_version` (Number) Change it to send `push_secret_wo` again.
 
 ### Read-Only

@@ -48,17 +48,26 @@ const (
 )
 
 func telegramConfig(name, body string) string {
+	return telegramConfigAt(name, fakeTelegram, body)
+}
+
+// telegramConfigAt is telegramConfig with another Bot API base URL.
+func telegramConfigAt(name, url, body string) string {
 	return acctest.ProviderConfig + fmt.Sprintf(`
 resource "muster_telegram_connection" "this" {
   name             = %q
   bot_api_base_url = %q
 %s
 }
-`, name, fakeTelegram, body)
+`, name, url, body)
 }
 
+// fakeTelegramByName is the fake Telegram server by another address than fakeTelegram.
+const fakeTelegramByName = "http://localhost:18081"
+
 // TestAccTelegramConnection_basic: a Telegram Connection is created with the sensitive bot_token and proxy.password,
-// updated and returned to the defaults, each write marked managed_by terraform (C-33.FR-5, FR-7, FR-10, FR-13).
+// updated, moved to another Bot API base URL, which sends the bot token again, and returned to the defaults, each
+// write marked managed_by terraform (C-33.FR-5, FR-7, FR-10, FR-13).
 func TestAccTelegramConnection_basic(t *testing.T) {
 	c := accTest(t)
 	name := "tf-acc-" + randomString(8)
@@ -104,6 +113,21 @@ func TestAccTelegramConnection_basic(t *testing.T) {
 						return nil
 					}),
 					expectChanges(t, c, &id, 1, "/bot_token", "/proxy/password"),
+				),
+			},
+			{
+				// A new Bot API base URL sends the sensitive bot token again.
+				Config: telegramConfigAt(name+"-b", fakeTelegramByName, secrets+`
+  limiter = { limit = 10, per_seconds = 1 }
+`),
+				Check: helperresource.ComposeTestCheckFunc(
+					checkConnection(t, c, &id, func(conn map[string]any) error {
+						if conn["bot_api_base_url"] != fakeTelegramByName {
+							return fmt.Errorf("bot_api_base_url %v", conn["bot_api_base_url"])
+						}
+						return nil
+					}),
+					expectChanges(t, c, &id, 2, "/bot_token"),
 				),
 			},
 			{

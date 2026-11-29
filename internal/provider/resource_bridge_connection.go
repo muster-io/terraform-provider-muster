@@ -5,12 +5,14 @@ package provider
 
 import (
 	"context"
+	"fmt"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
@@ -28,8 +30,36 @@ type bridgeConnectionModel struct {
 var bridgeConnectionKind = connectionKind{Type: "bridge", Title: "Bridge",
 	Limiter: gen.Limiter{Limit: 10, PerSeconds: 1},
 	Secrets: map[string]string{"push_secret": "The push secret, a Secret in the Standard Webhooks form " +
-		"`whsec_<base64 of the key>`, which signs the events the bridge posts in `push` event delivery; a save in " +
-		"`poll` clears it."}}
+		"`whsec_<base64 of the key>`, which signs the events the bridge posts in `push` event delivery: set only " +
+		"with `event_delivery` `push`, which needs it; a save in `poll` clears it."},
+	Validate: validatePushSecret}
+
+// validatePushSecret refuses a push secret without the event delivery push: Muster refuses one in poll, and clears
+// the stored one at every save in poll.
+func validatePushSecret(ctx context.Context, config tfsdk.Config, diags *diag.Diagnostics) {
+	var delivery, secret, writeOnly types.String
+	diags.Append(config.GetAttribute(ctx, path.Root("event_delivery"), &delivery)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("push_secret"), &secret)...)
+	diags.Append(config.GetAttribute(ctx, path.Root("push_secret_wo"), &writeOnly)...)
+	if diags.HasError() || delivery.IsUnknown() || delivery.ValueString() == string(gen.BridgeEventDeliveryPush) {
+		return
+	}
+	for name, v := range map[string]types.String{"push_secret": secret, "push_secret_wo": writeOnly} {
+		if known(v) {
+			diags.AddAttributeError(path.Root(name), "A push secret needs event_delivery push",
+				fmt.Sprintf("%s is set while event_delivery is %q: Muster takes a push secret only with "+
+					"event_delivery = \"push\", and event_delivery left out is poll. Set event_delivery to push, or "+
+					"remove %s.", name, orDefault(delivery, string(gen.BridgeEventDeliveryPoll)), name))
+		}
+	}
+}
+
+func orDefault(v types.String, def string) string {
+	if known(v) {
+		return v.ValueString()
+	}
+	return def
+}
 
 var bridgeConnectionSchema = connectionSchema(bridgeConnectionKind, "A Bridge Connection: a bot of a bridge "+
 	"that speaks Muster's Bridge protocol for another messenger, or a Notification gateway (the Connection "+
@@ -37,7 +67,7 @@ var bridgeConnectionSchema = connectionSchema(bridgeConnectionKind, "A Bridge Co
 	"`muster_connection` answers the roles.",
 	map[string]schema.Attribute{
 		"base_url": schema.StringAttribute{Required: true, MarkdownDescription: "The bridge's URL, with a path " +
-			"prefix if it has one. A new one needs the bot token again."},
+			"prefix if it has one." + newAddressNote},
 		"event_delivery": schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(string(gen.BridgeEventDeliveryPoll)),
 			MarkdownDescription: "How the Connection receives events: `poll`, Muster polls the bridge, or `push`, " +
@@ -52,6 +82,10 @@ func newBridgeConnectionResource() resource.Resource {
 
 func (m *bridgeConnectionModel) common() *connectionCommon {
 	return &m.connectionCommon
+}
+
+func (m *bridgeConnectionModel) address() types.String {
+	return m.BaseURL
 }
 
 func (m *bridgeConnectionModel) input(ctx context.Context, s connectionShared, c change,

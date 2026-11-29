@@ -32,7 +32,7 @@ var telegramConnectionSchema = connectionSchema(telegramConnectionKind, "A Teleg
 		"bot_api_base_url": schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(telegramBotAPI),
 			MarkdownDescription: "The URL of the Bot API server, with a path prefix if it has one. Defaults to `" +
-				telegramBotAPI + "`; a self-hosted Bot API server keeps the bot on that server only."},
+				telegramBotAPI + "`; a self-hosted Bot API server keeps the bot on that server only." + newAddressNote},
 		"update_mode": schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(string(gen.TelegramUpdateModeLongPolling)),
 			MarkdownDescription: "How Muster receives the bot's updates: `long_polling` or `webhook`. Defaults to " +
@@ -46,6 +46,10 @@ func newTelegramConnectionResource() resource.Resource {
 
 func (m *telegramConnectionModel) common() *connectionCommon {
 	return &m.connectionCommon
+}
+
+func (m *telegramConnectionModel) address() types.String {
+	return m.BotAPIBaseURL
 }
 
 func (m *telegramConnectionModel) input(_ context.Context, s connectionShared, _ change,

@@ -174,6 +174,9 @@ func TestConnectionResources_writeOnly(t *testing.T) {
 			f := newFakeMuster(t)
 			h := fakeHarness(t, tc.resource, f)
 			cfg := withConfig(tc.config, map[string]any{"bot_token": nil})
+			if tc.typ == "bridge" {
+				cfg["event_delivery"] = "push"
+			}
 			version := func(v int) map[string]any {
 				out := withConfig(cfg, map[string]any{"bot_token_wo": fmt.Sprintf("token-%d", v),
 					"bot_token_wo_version": v})
@@ -223,11 +226,65 @@ func TestConnectionResources_writeOnly(t *testing.T) {
 	}
 }
 
+// TestConnectionResources_addressChange: Muster sends a stored bot token only to the address it was entered for, so
+// an update that changes the address sends the configured token again, the write-only one whatever its version.
+func TestConnectionResources_addressChange(t *testing.T) {
+	addresses := map[string]string{"mattermost": "server_url", "telegram": "bot_api_base_url", "bridge": "base_url"}
+	for _, tc := range connectionCases {
+		attr, ok := addresses[tc.typ]
+		if !ok {
+			continue
+		}
+		t.Run(tc.typ, func(t *testing.T) {
+			f := newFakeMuster(t)
+			h := fakeHarness(t, tc.resource, f)
+			base := withConfig(tc.config, map[string]any{attr: "http://one.example.org"})
+			botToken := func() (any, bool) {
+				v, ok := f.lastWrite(http.MethodPut).body["bot_token"]
+				return v, ok
+			}
+
+			state, diags := h.create(base)
+			mustOK(t, diags)
+			state, diags = h.update(state, withConfig(base, map[string]any{attr: "http://one.example.org/"}))
+			mustOK(t, diags)
+			if _, sent := botToken(); sent {
+				t.Error("a trailing slash sent the bot token again")
+			}
+			_, diags = h.update(state, withConfig(base, map[string]any{attr: "http://two.example.org"}))
+			mustOK(t, diags)
+			if got, _ := botToken(); got != tc.config["bot_token"] {
+				t.Errorf("a new address sent the bot token %v", got)
+			}
+
+			writeOnly := withConfig(base, map[string]any{"bot_token": nil, "bot_token_wo": "wo-token",
+				"bot_token_wo_version": 1})
+			state, diags = h.create(writeOnly)
+			mustOK(t, diags)
+			state, diags = h.update(state, withConfig(writeOnly, map[string]any{attr: "http://two.example.org"}))
+			mustOK(t, diags)
+			if got, _ := botToken(); got != "wo-token" {
+				t.Errorf("a new address sent the write-only bot token %v", got)
+			}
+			// Without the token in the configuration nothing is sent, and Muster's refusal stands.
+			_, diags = h.update(state, withConfig(writeOnly, map[string]any{attr: "http://three.example.org",
+				"bot_token_wo": nil}))
+			mustOK(t, diags)
+			if _, sent := botToken(); sent {
+				t.Error("a bot token that the configuration does not hold was sent")
+			}
+		})
+	}
+}
+
 func TestConnectionResources_validate(t *testing.T) {
 	for _, tc := range connectionCases {
 		h := fakeHarness(t, tc.resource, newFakeMuster(t))
 		cfg := withConfig(tc.config, map[string]any{"bot_token": nil, "bot_token_wo": "t", "bot_token_wo_version": 1,
 			"proxy": map[string]any{"password_wo": "p"}})
+		if tc.typ == "bridge" {
+			cfg["event_delivery"] = "push"
+		}
 		paths := []path.Path{path.Root("bot_token_wo"), path.Root("proxy").AtName("password_wo")}
 		for _, s := range tc.secrets {
 			cfg[s] = nil
@@ -547,14 +604,23 @@ func proxyText(conn map[string]any) string {
 }
 
 func mattermostConfig(name, body string) string {
+	return mattermostConfigAt(name, secondMattermost, body)
+}
+
+// mattermostConfigAt is mattermostConfig with another server URL, such as the second fake Mattermost server by the
+// name localhost.
+func mattermostConfigAt(name, url, body string) string {
 	return acctest.ProviderConfig + fmt.Sprintf(`
 resource "muster_mattermost_connection" "this" {
   name       = %q
   server_url = %q
 %s
 }
-`, name, secondMattermost, body)
+`, name, url, body)
 }
+
+// secondMattermostByName is the second fake Mattermost server by another address than secondMattermost.
+const secondMattermostByName = "http://localhost:18066"
 
 // connectionByName is the id of the Connection named name in muster dev, such as the demo "Example Gateway".
 func connectionByName(t *testing.T, c *client.Client, name string) string {
@@ -583,9 +649,9 @@ func connectionByName(t *testing.T, c *client.Client, name string) string {
 	return ""
 }
 
-// TestAccMattermostConnection_basic: a Mattermost Connection is created, updated with its limiter and proxy, and
-// returns to the defaults, each write marked managed_by terraform; the Connection check passes with its bot token
-// (C-33.FR-5, FR-7, FR-13).
+// TestAccMattermostConnection_basic: a Mattermost Connection is created, updated with its limiter and proxy, moved to
+// another server URL, which sends the sensitive bot token again, and returns to the defaults, each write marked
+// managed_by terraform; the Connection check passes with its bot token (C-33.FR-5, FR-7, FR-13).
 func TestAccMattermostConnection_basic(t *testing.T) {
 	c := accTest(t)
 	name := "tf-acc-" + randomString(8)
@@ -626,6 +692,19 @@ func TestAccMattermostConnection_basic(t *testing.T) {
 					}
 					return nil
 				}),
+			},
+			{
+				Config: mattermostConfigAt(name, secondMattermostByName, token),
+				Check: helperresource.ComposeTestCheckFunc(
+					checkConnection(t, c, &id, func(conn map[string]any) error {
+						if conn["server_url"] != secondMattermostByName {
+							return fmt.Errorf("server_url %v", conn["server_url"])
+						}
+						return nil
+					}),
+					expectChanges(t, c, &id, 2, "/bot_token"),
+					checkBotB(t, c, &id, true),
+				),
 			},
 			{
 				Config: mattermostConfig(name, token),
@@ -678,15 +757,18 @@ func TestAccMattermostConnection_secretWriteOnly(t *testing.T) {
 	c := accTest(t)
 	var id string
 	name, first := "tf-acc-"+randomString(8), "tf-acc-"+randomString(16)
-	config := func(token string, version int) string {
-		return mattermostConfig(name, fmt.Sprintf(`
+	body := func(token string, version int) string {
+		return fmt.Sprintf(`
   bot_token_wo         = %q
   bot_token_wo_version = %d
   proxy = {
     password_wo         = "%s-proxy"
     password_wo_version = 1
   }
-`, token, version, first))
+`, token, version, first)
+	}
+	config := func(token string, version int) string {
+		return mattermostConfig(name, body(token, version))
 	}
 	helperresource.Test(t, helperresource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
@@ -710,6 +792,13 @@ func TestAccMattermostConnection_secretWriteOnly(t *testing.T) {
 				Config: config(mattermostTokenB, 2),
 				Check: helperresource.ComposeTestCheckFunc(stateLacks(mattermostTokenB), stateLacks(first),
 					expectChanges(t, c, &id, 2, "/bot_token"), expectChanges(t, c, &id, 1, "/proxy/password"),
+					checkBotB(t, c, &id, true)),
+			},
+			{
+				// A new server URL sends the write-only token of the configuration again, without a new version.
+				Config: mattermostConfigAt(name, secondMattermostByName, body(mattermostTokenB, 2)),
+				Check: helperresource.ComposeTestCheckFunc(stateLacks(mattermostTokenB),
+					expectChanges(t, c, &id, 3, "/bot_token"), expectChanges(t, c, &id, 1, "/proxy/password"),
 					checkBotB(t, c, &id, true)),
 			},
 		},

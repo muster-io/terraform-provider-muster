@@ -55,6 +55,11 @@ func (m *slackConnectionModel) common() *connectionCommon {
 	return &m.connectionCommon
 }
 
+// address is null: Slack's address is fixed.
+func (m *slackConnectionModel) address() types.String {
+	return types.StringNull()
+}
+
 func (m *slackConnectionModel) input(ctx context.Context, s connectionShared, c change,
 	diags *diag.Diagnostics) gen.ConnectionInput {
 	in := gen.SlackConnectionInput{Type: "slack", Name: s.Name, Limiter: s.Limiter, Proxy: s.Proxy,
