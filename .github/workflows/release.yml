@@ -84,7 +84,7 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           notes=$(mktemp)
-          gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq .body >"$notes"
+          gh release view "$REF_NAME" --repo "$GITHUB_REPOSITORY" --json body --jq '.body // ""' >"$notes"
           if ! grep -qx '### Muster versions' "$notes"; then
             guide="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY/blob/$REF_NAME/docs/guides/compatibility.md"
             {

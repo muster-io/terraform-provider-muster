@@ -4,9 +4,10 @@
 
 # test/registry-install.sh <version> installs muster-io/muster <version> from the Terraform Registry with terraform init
 # and from the OpenTofu Registry with tofu init, each in an empty directory of its own, and checks that each CLI
-# installed that version and verified its signature. TERRAFORM and TOFU replace the CLIs, terraform and tofu from PATH;
-# KEY_ID, when set, is the project's key ID that both must report. It passes only once the release is in both
-# Registries. Exits non-zero naming each CLI that failed.
+# installed that version and verified its signature. TERRAFORM and TOFU replace the CLIs, terraform and tofu from PATH.
+# KEY_ID, when set, is the project's long key ID or its fingerprint, spaces allowed: its last 16 hex digits, the long
+# key ID, must be the key ID that both CLIs report. It passes only once the release is in both Registries. Exits
+# non-zero naming each CLI that failed.
 
 set -u
 
@@ -23,7 +24,10 @@ esac
 
 terraform=${TERRAFORM:-terraform}
 tofu=${TOFU:-tofu}
-key_id=${KEY_ID:-}
+key_id=$(printf '%s' "${KEY_ID:-}" | tr -d ' ' | tr 'a-f' 'A-F')
+if [ ${#key_id} -gt 16 ]; then
+	key_id=$(printf '%s' "$key_id" | cut -c "$((${#key_id} - 15))-")
+fi
 escaped=$(printf '%s' "$version" | sed 's/\./\\./g')
 keys='[0-9A-Fa-f]+(, [0-9A-Fa-f]+)*'
 # The lines of a verified install: Terraform calls a provider of the community self-signed and one of a partner signed
@@ -80,9 +84,12 @@ EOF
 		fi
 		return 1
 	fi
-	if [ -n "$key_id" ] && ! printf '%s\n' "$found" | grep -qi -- "key ID .*$key_id"; then
-		echo "$name: signed with another key than KEY_ID $key_id: $found" >&2
-		return 1
+	if [ -n "$key_id" ]; then
+		ids=$(printf '%s\n' "$found" | sed -E 's/.*key ID ([^)]*)\)$/\1/' | tr -d ' ' | tr ',' '\n' | tr 'a-f' 'A-F')
+		if ! printf '%s\n' "$ids" | grep -qx -- "$key_id"; then
+			echo "$name: signed with another key than the long key ID $key_id of KEY_ID: $found" >&2
+			return 1
+		fi
 	fi
 	printf '%-10s %s\n' "$name:" "$found"
 }
