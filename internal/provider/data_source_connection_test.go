@@ -168,7 +168,21 @@ data "muster_connection" "created" {
 	helperresource.Test(t, helperresource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		CheckDestroy:             connectionGone(t, c, &id),
+		// The steps that fail come first: the destroy at the end of the test plans the last step's configuration.
 		Steps: []helperresource.TestStep{
+			{
+				Config:      acctest.ProviderConfig + fmt.Sprintf("data \"muster_connection\" \"x\" {\n  name = %q\n}\n", missing),
+				ExpectError: spaced(fmt.Sprintf(`No Connection is named "%s"`, missing)),
+			},
+			{
+				Config:      acctest.ProviderConfig + "data \"muster_connection\" \"x\" {\n  id = \"CN000000000000\"\n}\n",
+				ExpectError: spaced(`No Connection has the id "CN000000000000"`),
+			},
+			{
+				Config: acctest.ProviderConfig + fmt.Sprintf(
+					"data \"muster_connection\" \"x\" {\n  name = \"Example Gateway\"\n  id = %q\n}\n", gateway),
+				ExpectError: regexp.MustCompile(`Set name or id`),
+			},
 			{
 				Config: config,
 				Check:  captureID(mattermostResource, &id),
@@ -190,19 +204,6 @@ data "muster_connection" "created" {
 					statecheck.ExpectKnownValue("data.muster_connection.created", tfjsonpath.New("roles"),
 						knownvalue.ListSizeExact(0)),
 				},
-			},
-			{
-				Config:      acctest.ProviderConfig + fmt.Sprintf("data \"muster_connection\" \"x\" {\n  name = %q\n}\n", missing),
-				ExpectError: spaced(fmt.Sprintf(`No Connection is named "%s"`, missing)),
-			},
-			{
-				Config:      acctest.ProviderConfig + "data \"muster_connection\" \"x\" {\n  id = \"CN000000000000\"\n}\n",
-				ExpectError: spaced(`No Connection has the id "CN000000000000"`),
-			},
-			{
-				Config: acctest.ProviderConfig + fmt.Sprintf(
-					"data \"muster_connection\" \"x\" {\n  name = \"Example Gateway\"\n  id = %q\n}\n", gateway),
-				ExpectError: regexp.MustCompile(`Set name or id`),
 			},
 		},
 	})
