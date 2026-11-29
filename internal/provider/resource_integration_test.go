@@ -296,7 +296,13 @@ func (f *fakeMuster) createToken(w http.ResponseWriter, r *http.Request) {
 	}
 	f.tokens[id] = append(f.tokens[id], token)
 	value := "mstr_int_" + token["id"].(string)
-	created := map[string]any{"token": token, "value": value, "alertmanager_snippet": "receiver: " + value}
+	// The create answers the nanoseconds of Muster's clock, the list the microseconds it stores.
+	answered := map[string]any{}
+	for k, v := range token {
+		answered[k] = v
+	}
+	answered["created_at"] = "2026-11-29T10:00:00.500000789Z"
+	created := map[string]any{"token": answered, "value": value, "alertmanager_snippet": "receiver: " + value}
 	if hb, _ := f.objects[id]["heartbeat"].(map[string]any); hb["enabled"] == true {
 		created["heartbeat_snippet"] = "heartbeat: " + value
 	}

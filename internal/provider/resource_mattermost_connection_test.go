@@ -885,16 +885,24 @@ func createMattermostDestination(t *testing.T, c *client.Client, connection stri
 	}
 	checkResponse(t, resp.HTTPResponse, resp.Body)
 	var created struct {
-		ID string `json:"id"`
+		Destination struct {
+			ID string `json:"id"`
+		} `json:"destination"`
 	}
 	if err := json.Unmarshal(resp.Body, &created); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { deleteDestination(t, c, created.ID) })
-	return created.ID
+	id := created.Destination.ID
+	if id == "" {
+		t.Fatal("the created Destination has no id")
+	}
+	t.Cleanup(func() { deleteDestination(t, c, id) })
+	return id
 }
 
-func deleteDestination(t *testing.T, c *client.Client, id string) {
+// deleteDestination deletes the Destination id through the API and returns Muster's status: 204, or 404 when it is
+// deleted already.
+func deleteDestination(t *testing.T, c *client.Client, id string) int {
 	t.Helper()
 	resp, err := c.DeleteDestinationWithResponse(cleanupContext(), id, &gen.DeleteDestinationParams{})
 	if err != nil {
@@ -903,6 +911,7 @@ func deleteDestination(t *testing.T, c *client.Client, id string) {
 	if resp.StatusCode() != http.StatusNotFound {
 		checkResponse(t, resp.HTTPResponse, resp.Body)
 	}
+	return resp.StatusCode()
 }
 
 // TestAccMattermostConnection_inUse: a Connection used by a Destination made through the API refuses terraform
@@ -930,8 +939,12 @@ func TestAccMattermostConnection_inUse(t *testing.T) {
 				ExpectError: regexp.MustCompile(`(?s)Cannot delete Mattermost Connection.*Muster answered 409.*\(in_use\)`),
 			},
 			{
-				PreConfig: func() { deleteDestination(t, c, destination) },
-				Config:    config,
+				PreConfig: func() {
+					if status := deleteDestination(t, c, destination); status != http.StatusNoContent {
+						t.Fatalf("deleting the Destination answered %d", status)
+					}
+				},
+				Config: config,
 				Check: checkConnection(t, c, &id, func(conn map[string]any) error {
 					if conn["destination_count"] != 0.0 {
 						return fmt.Errorf("destination_count %v", conn["destination_count"])

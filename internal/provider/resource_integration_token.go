@@ -199,7 +199,8 @@ func (r *integrationTokenResource) ImportState(ctx context.Context, req resource
 func tokenStateOf(token gen.IntegrationToken, prior integrationTokenModel) integrationTokenModel {
 	m := prior
 	m.ID = types.StringValue(token.Id)
-	m.CreatedAt = types.StringValue(token.CreatedAt.UTC().Format(time.RFC3339Nano))
+	// Muster stores microseconds, which its list answers, while its create answers the nanoseconds of its clock.
+	m.CreatedAt = types.StringValue(token.CreatedAt.UTC().Truncate(time.Microsecond).Format(time.RFC3339Nano))
 	m.Name = stringOf(token.Name)
 	// Muster lists a token named "" without a name.
 	if token.Name == nil && known(prior.Name) && prior.Name.ValueString() == "" {

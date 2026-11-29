@@ -196,8 +196,8 @@ data "muster_connection" "created" {
 				ExpectError: spaced(fmt.Sprintf(`No Connection is named "%s"`, missing)),
 			},
 			{
-				Config:      acctest.ProviderConfig + "data \"muster_connection\" \"x\" {\n  id = \"CN0000000000\"\n}\n",
-				ExpectError: spaced(`No Connection has the id "CN0000000000"`),
+				Config:      acctest.ProviderConfig + "data \"muster_connection\" \"x\" {\n  id = \"CN000000000000\"\n}\n",
+				ExpectError: spaced(`No Connection has the id "CN000000000000"`),
 			},
 			{
 				Config: acctest.ProviderConfig + fmt.Sprintf(
