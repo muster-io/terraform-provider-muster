@@ -1,10 +1,12 @@
 # SPDX-License-Identifier: MIT
 # Copyright The Muster Authors
 
-# Keeps the release pull request open, with the changelog from conventional commits. Merging it creates the release
-# and its vX.Y.Z tag, which starts release.yml. It runs with a GitHub App's token, because a tag pushed with
-# GITHUB_TOKEN starts no workflow; the job is skipped until the variable RELEASE_PLEASE_APP_CLIENT_ID and the secret
-# RELEASE_PLEASE_APP_PRIVATE_KEY are set.
+# Keeps the release pull request open, with the changelog from conventional commits. Merging it creates the vX.Y.Z tag
+# and a draft release named vX.Y.Z with the notes (draft and force-tag-creation in release-please-config.json: GitHub
+# makes no tag for a draft by itself). The tag starts release.yml, which uploads the files into the draft and then
+# publishes it, so that the Registries, which read a release when it is published, never see one without its files.
+# It runs with a GitHub App's token, because a tag pushed with GITHUB_TOKEN starts no workflow; the job is skipped
+# until the variable RELEASE_PLEASE_APP_CLIENT_ID and the secret RELEASE_PLEASE_APP_PRIVATE_KEY are set.
 name: release-please
 
 on:
