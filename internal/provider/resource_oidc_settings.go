@@ -9,10 +9,12 @@ import (
 	"maps"
 	"time"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-framework/types/basetypes"
@@ -77,11 +79,17 @@ type proxyModel struct {
 // framework refuses a computed object with a write-only attribute: left out, it keeps Muster's proxy and is not read
 // into the state.
 func proxyAttribute(description string) schema.SingleNestedAttribute {
+	kept := func(description string) schema.StringAttribute {
+		return schema.StringAttribute{Optional: true, Computed: true, MarkdownDescription: description + keptNote,
+			PlanModifiers: []planmodifier.String{priorInObject{}}}
+	}
 	attributes := map[string]schema.Attribute{
-		"enabled":  keptBool("Whether the requests go through the proxy."),
-		"type":     keptString("The proxy's type: `http`, `https` or `socks5`."),
-		"address":  keptString("The proxy's `host:port`, which the Outbound address policy checks."),
-		"username": keptString("The proxy's username."),
+		"enabled": schema.BoolAttribute{Optional: true, Computed: true,
+			MarkdownDescription: "Whether the requests go through the proxy." + keptNote,
+			PlanModifiers:       []planmodifier.Bool{priorInObject{}}},
+		"type":     kept("The proxy's type: `http`, `https` or `socks5`."),
+		"address":  kept("The proxy's `host:port`, which the Outbound address policy checks."),
+		"username": kept("The proxy's username."),
 	}
 	maps.Copy(attributes, SecretAttributes("password", "The proxy's password, a Secret."))
 	return schema.SingleNestedAttribute{
@@ -89,6 +97,43 @@ func proxyAttribute(description string) schema.SingleNestedAttribute {
 		MarkdownDescription: description + " Left out, the proxy keeps its settings in Muster and is not read into " +
 			"the state; set, the attributes it leaves out keep their values in Muster.",
 		Attributes: attributes,
+	}
+}
+
+// priorInObject is UseStateForUnknown for an attribute of a nested object that is not computed, such as a proxy: it
+// keeps the prior value only when the prior state has the object. An object that the state did not have, left out
+// or imported, has null attributes there although Muster has values, which are known only after apply.
+type priorInObject struct{}
+
+func (priorInObject) Description(context.Context) string {
+	return "keeps the prior value while the prior state has the object"
+}
+
+func (m priorInObject) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (priorInObject) prior(ctx context.Context, state tfsdk.State, p path.Path, planned attr.Value,
+	configured attr.Value, diags *diag.Diagnostics) bool {
+	if state.Raw.IsNull() || !planned.IsUnknown() || configured.IsUnknown() {
+		return false
+	}
+	var parent types.Object
+	diags.Append(state.GetAttribute(ctx, p.ParentPath(), &parent)...)
+	return !diags.HasError() && !parent.IsNull()
+}
+
+func (m priorInObject) PlanModifyString(ctx context.Context, req planmodifier.StringRequest,
+	resp *planmodifier.StringResponse) {
+	if m.prior(ctx, req.State, req.Path, req.PlanValue, req.ConfigValue, &resp.Diagnostics) {
+		resp.PlanValue = req.StateValue
+	}
+}
+
+func (m priorInObject) PlanModifyBool(ctx context.Context, req planmodifier.BoolRequest,
+	resp *planmodifier.BoolResponse) {
+	if m.prior(ctx, req.State, req.Path, req.PlanValue, req.ConfigValue, &resp.Diagnostics) {
+		resp.PlanValue = req.StateValue
 	}
 }
 

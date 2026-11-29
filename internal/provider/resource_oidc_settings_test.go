@@ -12,7 +12,9 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	helperresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -76,6 +78,50 @@ func TestOidcSettingsResource_schema(t *testing.T) {
 			ConfigValue: types.StringValue("a")}, resp)
 	}
 	errorAt(t, resp.Diagnostics, path.Root("client_secret"), "Conflicting Secret attributes")
+}
+
+// TestPriorInObject: an attribute of the proxy keeps its prior value only while the prior state has the proxy; one
+// that the state did not have, left out or imported, plans its attributes known after apply.
+func TestPriorInObject(t *testing.T) {
+	h := oidcSettingsHarness(t)
+	ctx := h.ctx
+	proxy := h.sch.Attributes["proxy"].(schema.SingleNestedAttribute)
+	typeModifier := proxy.Attributes["type"].(schema.StringAttribute).PlanModifiers[0]
+	enabledModifier := proxy.Attributes["enabled"].(schema.BoolAttribute).PlanModifiers[0]
+	if typeModifier.Description(ctx) == "" || typeModifier.MarkdownDescription(ctx) != typeModifier.Description(ctx) {
+		t.Fatal("no description")
+	}
+	withProxy := tfsdk.State{Schema: h.sch, Raw: tfValue(t, h.typ, map[string]any{"etag": `"1"`,
+		"proxy": map[string]any{"enabled": true, "type": "http"}})}
+	withoutProxy := tfsdk.State{Schema: h.sch, Raw: tfValue(t, h.typ, map[string]any{"etag": `"1"`})}
+	typePath, enabledPath := path.Root("proxy").AtName("type"), path.Root("proxy").AtName("enabled")
+	planType := func(state tfsdk.State, config types.String) types.String {
+		var prior types.String
+		_ = state.GetAttribute(ctx, typePath, &prior)
+		resp := &planmodifier.StringResponse{PlanValue: types.StringUnknown()}
+		typeModifier.PlanModifyString(ctx, planmodifier.StringRequest{Path: typePath, State: state,
+			StateValue: prior, PlanValue: types.StringUnknown(), ConfigValue: config}, resp)
+		mustOK(t, resp.Diagnostics)
+		return resp.PlanValue
+	}
+	if got := planType(withProxy, types.StringNull()); got.ValueString() != "http" {
+		t.Fatalf("with a prior proxy: %s", got)
+	}
+	if got := planType(withoutProxy, types.StringNull()); !got.IsUnknown() {
+		t.Fatalf("without a prior proxy: %s", got)
+	}
+	if got := planType(h.nullState(), types.StringNull()); !got.IsUnknown() {
+		t.Fatalf("on create: %s", got)
+	}
+	if got := planType(withProxy, types.StringUnknown()); !got.IsUnknown() {
+		t.Fatalf("with an unknown configuration: %s", got)
+	}
+	resp := &planmodifier.BoolResponse{PlanValue: types.BoolUnknown()}
+	enabledModifier.PlanModifyBool(ctx, planmodifier.BoolRequest{Path: enabledPath, State: withProxy,
+		StateValue: types.BoolValue(true), PlanValue: types.BoolUnknown(), ConfigValue: types.BoolNull()}, resp)
+	if mustOK(t, resp.Diagnostics); !resp.PlanValue.ValueBool() {
+		t.Fatalf("enabled with a prior proxy: %s", resp.PlanValue)
+	}
 }
 
 func TestOidcSettingsResource_adopt(t *testing.T) {
