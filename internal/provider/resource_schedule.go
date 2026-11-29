@@ -13,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/boolplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
@@ -103,10 +104,11 @@ var scheduleSchema = schema.Schema{
 			PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		"main": schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: "Whether the Schedule " +
 			"is its Team's main Schedule, whose On-call is the Team's. `true` makes it main and the previous main " +
-			"Schedule not, which changes that Schedule in Muster: a write of it in the same apply stops as changed " +
-			"in Muster since Terraform last read it, and the next plan reads it. Muster refuses `false` on the main " +
-			"Schedule: set `true` on another one. Left out, Muster's: the first Schedule of a Team is main, and " +
-			"stays main until another one is made main."},
+			"Schedule not, which changes that Schedule in Muster: a write or a destroy of it in the same apply stops " +
+			"as changed in Muster since Terraform last read it, and the next plan reads it. Muster refuses `false` " +
+			"on the main Schedule: set `true` on another one. Left out, Muster's: the first Schedule of a Team is " +
+			"main, and stays main until another one is made main.",
+			PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
 		"gap_alert": schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(string(gen.ByDefault)),
 			MarkdownDescription: "Whether the Schedule reports its gaps as the Internal alert `MusterScheduleGap`: " +
