@@ -61,7 +61,7 @@ variable "heartbeat_url" {
 - `week_start` (String) The first day of the week, such as `monday`, on which the Snooze preset `week_start` ends. Left out, it keeps its value in Muster, which is read into the state.
 - `workday_end` (String) The end of the working day, `HH:MM`, later than `workday_start`. Left out, it keeps its value in Muster, which is read into the state.
 - `workday_start` (String) The start of the working day, `HH:MM` on the 24-hour clock, at which the Snooze presets end. Left out, it keeps its value in Muster, which is read into the state.
-- `working_days` (List of String) The days of the Organization's Working hours, such as `monday`, which every Team without Working hours of its own follows. Left out, it keeps its value in Muster, which is read into the state.
+- `working_days` (Set of String) The days of the Organization's Working hours, such as `monday`, which every Team without Working hours of its own follows. Left out, it keeps its value in Muster, which is read into the state.
 
 ### Read-Only
 
@@ -106,7 +106,7 @@ Required:
 
 Optional:
 
-- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists.
+- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists. Left out, Muster takes the only one, which is read into the state.
 - `wait_seconds` (Number) With `wait`, the wait in seconds, a whole number of minutes.
 
 
@@ -119,7 +119,7 @@ Required:
 
 Optional:
 
-- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists.
+- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists. Left out, Muster takes the only one, which is read into the state.
 - `wait_seconds` (Number) With `wait`, the wait in seconds, a whole number of minutes.
 
 

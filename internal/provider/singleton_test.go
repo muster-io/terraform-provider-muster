@@ -40,12 +40,26 @@ import (
 	"github.com/muster-io/terraform-provider-muster/internal/provider"
 )
 
+// unknownString is an unknown string, as the framework plans a computed attribute.
+var unknownString = tftypes.NewValue(tftypes.String, tftypes.UnknownValue)
+
 // tfValue is the value of typ described by v: nil is null, a map an object whose missing attributes are null, a slice
-// a list.
+// a list or a set, a tftypes.Value itself.
 func tfValue(t *testing.T, typ tftypes.Type, v any) tftypes.Value {
 	t.Helper()
-	if v == nil {
+	switch given := v.(type) {
+	case nil:
 		return tftypes.NewValue(typ, nil)
+	case tftypes.Value:
+		return given
+	}
+	if set, ok := typ.(tftypes.Set); ok {
+		items, _ := v.([]any)
+		values := make([]tftypes.Value, 0, len(items))
+		for _, item := range items {
+			values = append(values, tfValue(t, set.ElementType, item))
+		}
+		return tftypes.NewValue(typ, values)
 	}
 	switch typ := typ.(type) {
 	case tftypes.Object:
@@ -180,7 +194,9 @@ func (f *fakeObject) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		f.writes = append(f.writes, fakeWrite{ifMatch: r.Header.Get("If-Match"), body: body})
-		applyWrite(f.object, body)
+		var stored map[string]any
+		_ = json.Unmarshal(raw, &stored)
+		applyWrite(f.object, stored)
 		f.version++
 	default:
 		f.problem(w, http.StatusMethodNotAllowed, "")
@@ -219,10 +235,44 @@ func applyWrite(object, body map[string]any) {
 			}
 			applyProxyWrite(hb, in["proxy"])
 		case "always_blocked", "etag":
+		case "working_days":
+			object[k] = inWeekOrder(v)
+		case "notification_rules":
+			object[k] = withOnlyGateway(v)
 		default:
 			object[k] = v
 		}
 	}
+}
+
+// fakeGateway is the only Notification gateway of the fake, which a call without a gateway_id takes.
+const fakeGateway = "CN00000000GATE"
+
+// inWeekOrder is a list of days as Muster stores it: in the order of the week, each day once.
+func inWeekOrder(v any) any {
+	days, _ := v.([]any)
+	out := []any{}
+	for _, day := range []string{"monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"} {
+		if slices.Contains(days, any(day)) {
+			out = append(out, day)
+		}
+	}
+	return out
+}
+
+// withOnlyGateway is a rule set as Muster stores it: a call without a gateway_id takes the only gateway.
+func withOnlyGateway(v any) any {
+	rules, _ := v.(map[string]any)
+	for _, name := range []string{"normal", "important"} {
+		actions, _ := rules[name].([]any)
+		for _, a := range actions {
+			action, _ := a.(map[string]any)
+			if action["kind"] == "call" && action["gateway_id"] == nil {
+				action["gateway_id"] = fakeGateway
+			}
+		}
+	}
+	return rules
 }
 
 func applyProxyWrite(parent map[string]any, v any) {

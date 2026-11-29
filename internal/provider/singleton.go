@@ -20,6 +20,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/objectplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
@@ -252,6 +253,12 @@ func keptStringList(description string) schema.ListAttribute {
 		PlanModifiers:       []planmodifier.List{listplanmodifier.UseStateForUnknown()}}
 }
 
+func keptStringSet(description string) schema.SetAttribute {
+	return schema.SetAttribute{Optional: true, Computed: true, ElementType: types.StringType,
+		MarkdownDescription: description + keptNote,
+		PlanModifiers:       []planmodifier.Set{setplanmodifier.UseStateForUnknown()}}
+}
+
 func keptList(description string, attributes map[string]schema.Attribute) schema.ListNestedAttribute {
 	return schema.ListNestedAttribute{Optional: true, Computed: true, MarkdownDescription: description + keptNote,
 		NestedObject:  schema.NestedAttributeObject{Attributes: attributes},
@@ -296,6 +303,24 @@ func listOf[T any](ctx context.Context, t attr.Type, items []T, diags *diag.Diag
 	v, d := types.ListValueFrom(ctx, t, items)
 	diags.Append(d...)
 	return v
+}
+
+// setOf is the set value of strings.
+func setOf(ctx context.Context, items []string, diags *diag.Diagnostics) types.Set {
+	v, d := types.SetValueFrom(ctx, types.StringType, nonNil(items))
+	diags.Append(d...)
+	return v
+}
+
+// asSet decodes a known set into its elements; false for a null or unknown one.
+func asSet[T any](ctx context.Context, s types.Set, diags *diag.Diagnostics) ([]T, bool) {
+	if !known(s) {
+		return nil, false
+	}
+	out := []T{}
+	d := s.ElementsAs(ctx, &out, false)
+	diags.Append(d...)
+	return out, !d.HasError()
 }
 
 // asObject decodes a known object into a struct with tfsdk tags; false for a null or unknown one.

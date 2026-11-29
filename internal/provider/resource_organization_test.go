@@ -7,10 +7,14 @@ import (
 	"fmt"
 	"net/http"
 	"regexp"
+	"slices"
 	"testing"
 
+	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	helperresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
 	"github.com/hashicorp/terraform-plugin-testing/knownvalue"
@@ -166,7 +170,7 @@ func TestOrganizationResource_settings(t *testing.T) {
 	mustOK(t, diags)
 	body := h.fake.lastWrite().body
 	for k, want := range map[string]string{
-		"workday_start": "08:00", "workday_end": "17:00", "week_start": "sunday", "working_days": "[sunday monday]",
+		"workday_start": "08:00", "workday_end": "17:00", "week_start": "sunday",
 		"team_label": "squad", "severity_label": "level", "severity_mapping": "[map[level:critical value:p1]]",
 		"instance_labels": "[host pod]", "totp_required": "everyone", "oidc_token_grace_seconds": "3600",
 		"retention": "map[alert_details_days:90 alert_group_summaries_days:365 audit_log_days:400 " +
@@ -187,6 +191,119 @@ func TestOrganizationResource_settings(t *testing.T) {
 	}
 	if got := attribute[types.Int64](t, state, path.Root("retention").AtName("alert_details_days")); got.ValueInt64() != 90 {
 		t.Errorf("alert_details_days %s", got)
+	}
+}
+
+// TestOrganizationResource_workingDays: Muster stores the days in the order of the week, each once, which a set
+// compares equal to the days of the configuration in any order.
+func TestOrganizationResource_workingDays(t *testing.T) {
+	h := organizationHarness(t)
+	if _, isSet := h.sch.Attributes["working_days"].(schema.SetAttribute); !isSet {
+		t.Fatal("working_days is not a set")
+	}
+	state, diags := h.create(map[string]any{"working_days": []any{"sunday", "saturday"}})
+	mustOK(t, diags)
+	sent, _ := h.fake.lastWrite().body["working_days"].([]any)
+	if len(sent) != 2 || !slices.Contains(sent, any("saturday")) || !slices.Contains(sent, any("sunday")) {
+		t.Fatalf("working_days sent %v", sent)
+	}
+	if got := fmt.Sprint(h.fake.object["working_days"]); got != "[saturday sunday]" {
+		t.Fatalf("the fake stored %s", got)
+	}
+	planned := types.SetValueMust(types.StringType, []attr.Value{types.StringValue("sunday"),
+		types.StringValue("saturday")})
+	if got := attribute[types.Set](t, state, path.Root("working_days")); !got.Equal(planned) {
+		t.Fatalf("working_days %s, planned %s", got, planned)
+	}
+}
+
+// TestOrganizationResource_callGateway: a call without a gateway_id is planned unknown, is sent without one, and takes
+// the gateway Muster chose; one with a gateway_id sends it.
+func TestOrganizationResource_callGateway(t *testing.T) {
+	h := organizationHarness(t)
+	gatewayAt := func(state tfsdk.State, rule string, i int) types.String {
+		return stringAt(t, state, path.Root("notification_rules").AtName(rule).AtListIndex(i).AtName("gateway_id"))
+	}
+	state, diags := h.create(map[string]any{"notification_rules": map[string]any{
+		"normal": []any{map[string]any{"kind": "call", "gateway_id": unknownString},
+			map[string]any{"kind": "mention"}},
+		"important": []any{map[string]any{"kind": "call", "gateway_id": "CN0000000000002"}},
+	}})
+	mustOK(t, diags)
+	body := h.fake.lastWrite().body
+	if got, _ := lookup(body, "notification_rules", "normal"); fmt.Sprint(got) != "[map[kind:call] map[kind:mention]]" {
+		t.Fatalf("normal sent %v", got)
+	}
+	if got, _ := lookup(body, "notification_rules", "important"); fmt.Sprint(got) !=
+		"[map[gateway_id:CN0000000000002 kind:call]]" {
+		t.Fatalf("important sent %v", got)
+	}
+	if got := gatewayAt(state, "normal", 0); got.ValueString() != fakeGateway {
+		t.Fatalf("the call took %s", got)
+	}
+	if got := gatewayAt(state, "normal", 1); !got.IsNull() {
+		t.Fatalf("the mention has the gateway %s", got)
+	}
+	if got := gatewayAt(state, "important", 0); got.ValueString() != "CN0000000000002" {
+		t.Fatalf("the configured gateway became %s", got)
+	}
+}
+
+// TestCallGateway: the plan modifier of gateway_id keeps the gateway of a call that was a call, plans null for any
+// other action, leaves the gateway of a new call to Muster, and never overrides the configuration.
+func TestCallGateway(t *testing.T) {
+	h := organizationHarness(t)
+	ctx := h.ctx
+	rules := h.sch.Attributes["notification_rules"].(schema.SingleNestedAttribute)
+	normal := rules.Attributes["normal"].(schema.ListNestedAttribute)
+	modifier := normal.NestedObject.Attributes["gateway_id"].(schema.StringAttribute).PlanModifiers[0]
+	if modifier.Description(ctx) == "" || modifier.MarkdownDescription(ctx) != modifier.Description(ctx) {
+		t.Fatal("no description")
+	}
+	actions := func(items ...map[string]any) map[string]any {
+		list := make([]any, 0, len(items))
+		for _, it := range items {
+			list = append(list, it)
+		}
+		return map[string]any{"etag": `"1"`, "notification_rules": map[string]any{"normal": list,
+			"important": []any{}}}
+	}
+	priorCall := map[string]any{"kind": "call", "gateway_id": "CN0000000000001"}
+	prior := tfsdk.State{Schema: h.sch, Raw: tfValue(t, h.typ, actions(priorCall, map[string]any{"kind": "mention"}))}
+	plan := tfsdk.Plan{Schema: h.sch, Raw: tfValue(t, h.typ, actions(
+		map[string]any{"kind": "call", "gateway_id": unknownString},
+		map[string]any{"kind": "call", "gateway_id": unknownString},
+		map[string]any{"kind": "wait", "gateway_id": unknownString, "wait_seconds": 60},
+	))}
+	config := tfsdk.Config{Schema: h.sch, Raw: tfValue(t, h.typ, actions(
+		map[string]any{"kind": "call"}, map[string]any{"kind": "call"},
+		map[string]any{"kind": "wait", "wait_seconds": 60},
+	))}
+	run := func(state tfsdk.State, i int, configValue types.String) types.String {
+		p := path.Root("notification_rules").AtName("normal").AtListIndex(i).AtName("gateway_id")
+		var stateValue types.String
+		_ = state.GetAttribute(ctx, p, &stateValue)
+		req := planmodifier.StringRequest{Path: p, Plan: plan, State: state, Config: config,
+			ConfigValue: configValue, PlanValue: types.StringUnknown(), StateValue: stateValue}
+		resp := &planmodifier.StringResponse{PlanValue: req.PlanValue}
+		modifier.PlanModifyString(ctx, req, resp)
+		mustOK(t, resp.Diagnostics)
+		return resp.PlanValue
+	}
+	if got := run(prior, 0, types.StringNull()); got.ValueString() != "CN0000000000001" {
+		t.Fatalf("a call that stays a call: %s", got)
+	}
+	if got := run(prior, 1, types.StringNull()); !got.IsUnknown() {
+		t.Fatalf("a mention that becomes a call: %s", got)
+	}
+	if got := run(prior, 2, types.StringNull()); !got.IsNull() {
+		t.Fatalf("a wait: %s", got)
+	}
+	if got := run(h.nullState(), 0, types.StringNull()); !got.IsUnknown() {
+		t.Fatalf("a call on create: %s", got)
+	}
+	if got := run(prior, 0, types.StringValue("CN0000000000009")); !got.IsUnknown() {
+		t.Fatalf("a configured gateway was replaced: %s", got)
 	}
 }
 
@@ -622,6 +739,65 @@ func TestAccOrganization_drift(t *testing.T) {
 					statecheck.ExpectKnownValue(organizationResource, tfjsonpath.New("oidc_token_grace_seconds"),
 						knownvalue.Int64Exact(int64(before.OidcTokenGraceSeconds+60))),
 				},
+			},
+		},
+	})
+}
+
+// TestAccOrganization_normalized: values that Muster stores in its own form apply and plan no change: a call without
+// a gateway_id takes the only Notification gateway of muster dev, "Example Gateway", and working days out of the
+// order of the week come back in it.
+func TestAccOrganization_normalized(t *testing.T) {
+	c := accTest(t)
+	keepOrganization(t, c)
+	config := func(first string) string {
+		return organizationConfig(fmt.Sprintf(`
+  working_days = ["sunday", "saturday"]
+  notification_rules = {
+    normal    = [{ kind = "mention" }]
+    important = [{ kind = %q }, { kind = "wait", wait_seconds = 300 }, { kind = "mention" }]
+  }
+`, first))
+	}
+	gateway := tfjsonpath.New("notification_rules").AtMapKey("important").AtSliceIndex(0).AtMapKey("gateway_id")
+	called := helperresource.ComposeTestCheckFunc(checkOrganization(t, c, func(o *gen.Organization) error {
+		days := fmt.Sprint(o.WorkingDays)
+		if len(o.WorkingDays) != 2 || !slices.Contains(o.WorkingDays, "saturday") ||
+			!slices.Contains(o.WorkingDays, "sunday") {
+			return fmt.Errorf("working_days %s", days)
+		}
+		if first := o.NotificationRules.Important[0]; first.Kind != "call" || first.GatewayId == nil {
+			return fmt.Errorf("the call %+v has no gateway", first)
+		}
+		return nil
+	}))
+	days := statecheck.ExpectKnownValue(organizationResource, tfjsonpath.New("working_days"),
+		knownvalue.SetExact([]knownvalue.Check{knownvalue.StringExact("saturday"), knownvalue.StringExact("sunday")}))
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{
+				Config: config("call"),
+				Check:  called,
+				ConfigStateChecks: []statecheck.StateCheck{days,
+					statecheck.ExpectKnownValue(organizationResource, gateway, knownvalue.NotNull())},
+			},
+			{
+				Config: config("call"),
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectEmptyPlan(),
+				}},
+			},
+			{
+				Config: config("mention"),
+				ConfigStateChecks: []statecheck.StateCheck{
+					statecheck.ExpectKnownValue(organizationResource, gateway, knownvalue.Null())},
+			},
+			{
+				Config: config("call"),
+				Check:  called,
+				ConfigStateChecks: []statecheck.StateCheck{days,
+					statecheck.ExpectKnownValue(organizationResource, gateway, knownvalue.NotNull())},
 			},
 		},
 	})

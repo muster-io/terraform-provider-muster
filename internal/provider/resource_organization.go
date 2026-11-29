@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 
@@ -41,7 +42,7 @@ type organizationModel struct {
 	WorkdayStart          types.String `tfsdk:"workday_start"`
 	WorkdayEnd            types.String `tfsdk:"workday_end"`
 	WeekStart             types.String `tfsdk:"week_start"`
-	WorkingDays           types.List   `tfsdk:"working_days"`
+	WorkingDays           types.Set    `tfsdk:"working_days"`
 	Buttons               types.Object `tfsdk:"buttons"`
 	TeamLabel             types.String `tfsdk:"team_label"`
 	SeverityLabel         types.String `tfsdk:"severity_label"`
@@ -102,13 +103,55 @@ type heartbeatModel struct {
 	Proxy        types.Object `tfsdk:"proxy"`
 }
 
+// callGateway plans the gateway_id of an action that the configuration leaves out: null for an action other than a
+// call, which Muster reads without one; for a call that was a call before, the gateway Muster took then; otherwise
+// unknown, Muster's choice of the only Notification gateway.
+type callGateway struct{}
+
+func (callGateway) Description(context.Context) string {
+	return "keeps the gateway that Muster took for a call left without one"
+}
+
+func (m callGateway) MarkdownDescription(ctx context.Context) string {
+	return m.Description(ctx)
+}
+
+func (callGateway) PlanModifyString(ctx context.Context, req planmodifier.StringRequest,
+	resp *planmodifier.StringResponse) {
+	if !req.ConfigValue.IsNull() {
+		return
+	}
+	kindPath := req.Path.ParentPath().AtName("kind")
+	var kind types.String
+	resp.Diagnostics.Append(req.Plan.GetAttribute(ctx, kindPath, &kind)...)
+	if resp.Diagnostics.HasError() || kind.IsUnknown() {
+		return
+	}
+	if kind.ValueString() != string(gen.NotificationRuleActionKindCall) {
+		resp.PlanValue = types.StringNull()
+		return
+	}
+	if req.State.Raw.IsNull() || !known(req.StateValue) {
+		return
+	}
+	var priorKind types.String
+	resp.Diagnostics.Append(req.State.GetAttribute(ctx, kindPath, &priorKind)...)
+	if priorKind.ValueString() == string(gen.NotificationRuleActionKindCall) {
+		resp.PlanValue = req.StateValue
+	}
+}
+
 func ruleActionAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
 		"kind": schema.StringAttribute{Required: true, MarkdownDescription: "`mention`, a Mention in the Thread; " +
 			"`call`, a call through a Notification gateway; `wait`, a wait before the next action. Actions without " +
 			"a wait between them happen at the same moment."},
-		"gateway_id": schema.StringAttribute{Optional: true, MarkdownDescription: "With `call`, the `public_id` of " +
-			"the Notification gateway's Connection; needed when more than one exists."},
+		"gateway_id": schema.StringAttribute{
+			Optional: true, Computed: true,
+			MarkdownDescription: "With `call`, the `public_id` of the Notification gateway's Connection; needed when " +
+				"more than one exists. Left out, Muster takes the only one, which is read into the state.",
+			PlanModifiers: []planmodifier.String{callGateway{}},
+		},
 		"wait_seconds": schema.Int64Attribute{Optional: true, MarkdownDescription: "With `wait`, the wait in " +
 			"seconds, a whole number of minutes."},
 	}
@@ -129,7 +172,7 @@ var organizationSchema = schema.Schema{
 		"workday_end": keptString("The end of the working day, `HH:MM`, later than `workday_start`."),
 		"week_start": keptString("The first day of the week, such as `monday`, on which the Snooze preset " +
 			"`week_start` ends."),
-		"working_days": keptStringList("The days of the Organization's Working hours, such as `monday`, which " +
+		"working_days": keptStringSet("The days of the Organization's Working hours, such as `monday`, which " +
 			"every Team without Working hours of its own follows."),
 		"buttons": keptObject("The Organization's button set: the buttons that the Root messages of the "+
 			"Destinations that follow it show.", map[string]schema.Attribute{
@@ -349,7 +392,7 @@ func (m organizationModel) applyTo(ctx context.Context, in *gen.OrganizationInpu
 	if v := pointerOf[gen.Weekday](m.WeekStart); v != nil {
 		in.WeekStart = v
 	}
-	if days, ok := asList[string](ctx, m.WorkingDays, &diags); ok {
+	if days, ok := asSet[string](ctx, m.WorkingDays, &diags); ok {
 		weekdays := make([]gen.Weekday, 0, len(days))
 		for _, d := range days {
 			weekdays = append(weekdays, gen.Weekday(d))
@@ -460,7 +503,7 @@ func organizationStateOf(ctx context.Context, o *gen.Organization, etag string, 
 	m := organizationModel{
 		ETag: types.StringValue(etag), Name: types.StringValue(o.Name), TimeZone: types.StringValue(o.TimeZone),
 		WorkdayStart: types.StringValue(o.WorkdayStart), WorkdayEnd: types.StringValue(o.WorkdayEnd),
-		WeekStart: types.StringValue(string(o.WeekStart)), WorkingDays: listOf(ctx, nil, days, &diags),
+		WeekStart: types.StringValue(string(o.WeekStart)), WorkingDays: setOf(ctx, days, &diags),
 		TeamLabel: types.StringValue(o.TeamLabel), SeverityLabel: types.StringValue(o.SeverityLabel),
 		InstanceLabels:        listOf(ctx, nil, o.InstanceLabels, &diags),
 		TotpRequired:          types.StringValue(string(o.TotpRequired)),

@@ -4,6 +4,7 @@
 package provider_test
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -563,10 +564,12 @@ func TestAccOidcSettings_mapping(t *testing.T) {
 func TestAccOidcSettings_import(t *testing.T) {
 	c := accTest(t)
 	keepOidcSettings(t, c)
-	config := oidcConfig(fmt.Sprintf(`
+	body := fmt.Sprintf(`
   client_secret  = "tf-acc-%s"
   group_mappings = [{ claim = "groups", group = "sre", role = "admin" }]
-`, randomString(10)))
+`, randomString(10))
+	config := oidcConfig(body)
+	withProxy := oidcConfig(body + "  proxy = { enabled = false }\n")
 	helperresource.Test(t, helperresource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		Steps: []helperresource.TestStep{
@@ -592,8 +595,54 @@ func TestAccOidcSettings_import(t *testing.T) {
 				ImportStateVerifyIdentifierAttribute: "etag",
 				ImportStateVerifyIgnore:              []string{"client_secret"},
 			},
+			{
+				// proxy is not computed, so an import leaves it out of the state, and a configuration that sets it
+				// plans it as a change: the attributes it sets, and the ones it leaves out known after apply.
+				Config:             withProxy,
+				ResourceName:       oidcResource,
+				ImportState:        true,
+				ImportStateKind:    helperresource.ImportBlockWithID,
+				ImportStateId:      "oidc",
+				ExpectNonEmptyPlan: true,
+				ImportPlanChecks: helperresource.ImportPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(oidcResource, plancheck.ResourceActionUpdate),
+					onlyChanges{address: oidcResource, attributes: []string{"client_secret", "proxy"}},
+					importedProxy{t: t},
+				}},
+			},
 		},
 	})
+}
+
+// importedProxy is the plan check of a proxy that an import left out of the state and the configuration sets: it is
+// added with enabled from the configuration, and type, address and username known after apply.
+type importedProxy struct {
+	t *testing.T
+}
+
+func (c importedProxy) CheckPlan(_ context.Context, req plancheck.CheckPlanRequest, resp *plancheck.CheckPlanResponse) {
+	for _, rc := range req.Plan.ResourceChanges {
+		if rc.Address != oidcResource {
+			continue
+		}
+		before, _ := rc.Change.Before.(map[string]any)
+		after, _ := rc.Change.After.(map[string]any)
+		unknown, _ := rc.Change.AfterUnknown.(map[string]any)
+		c.t.Logf("import plan of proxy: before %v, after %v, after_unknown %v", before["proxy"], after["proxy"],
+			unknown["proxy"])
+		proxy, _ := after["proxy"].(map[string]any)
+		proxyUnknown, _ := unknown["proxy"].(map[string]any)
+		switch {
+		case before["proxy"] != nil:
+			resp.Error = fmt.Errorf("the import read proxy %v into the state", before["proxy"])
+		case proxy == nil || proxy["enabled"] != false:
+			resp.Error = fmt.Errorf("the planned proxy is %v", after["proxy"])
+		case proxyUnknown["type"] != true || proxyUnknown["address"] != true || proxyUnknown["username"] != true:
+			resp.Error = fmt.Errorf("the proxy's computed attributes are planned %v", unknown["proxy"])
+		}
+		return
+	}
+	resp.Error = fmt.Errorf("no planned change of %s", oidcResource)
 }
 
 // TestAccOidcSettings_oldCLI runs only in the job old-cli, on Terraform 1.10 and OpenTofu 1.10: client_secret_wo
