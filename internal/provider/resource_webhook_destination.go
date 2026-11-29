@@ -124,7 +124,8 @@ var webhookDestinationSchema = destinationSchema(webhookDestinationKind, "An out
 		"events": schema.SingleNestedAttribute{
 			Optional: true,
 			MarkdownDescription: "The request of the mode `events`, which `events` and `both` need. Muster drops it " +
-				"in the mode `template`, and the state keeps the configured one.",
+				"in the mode `template`, and the state keeps the configured one; after an import the state has none, " +
+				"so such a configuration plans one update.",
 			Attributes: map[string]schema.Attribute{
 				"url": schema.StringAttribute{Required: true, MarkdownDescription: "The URL, a Go template that " +
 					"may read the named Secrets."},
@@ -136,7 +137,8 @@ var webhookDestinationSchema = destinationSchema(webhookDestinationKind, "An out
 			MarkdownDescription: "The request templates of the mode `template`, which `template` and `both` " +
 				"need; each runs on a dry run when the Destination is saved, and one that fails it is refused at " +
 				"its attribute with its line and column. Muster drops them in the mode `events`, and the state " +
-				"keeps the configured ones.",
+				"keeps the configured ones; after an import the state has none, so such a configuration plans one " +
+				"update.",
 			Attributes: map[string]schema.Attribute{
 				"create": requestTemplateAttribute(true, "The request that creates the Alert Group's message."),
 				"update": requestTemplateAttribute(true, "The request that updates it."),
@@ -423,9 +425,11 @@ func configuredSecrets(ctx context.Context, c change, diags *diag.Diagnostics) (
 // syncSecrets makes the named Secrets of the outgoing webhook id those of the change: it sets a Secret that Muster
 // does not have, a sensitive one whose value changed and, on create or a new secrets_wo_version, every write-only
 // one, and deletes a Secret that the configuration does not name, each write with the ETag of the Secrets as
-// If-Match. prior is nil on create. It reports whether it wrote anything.
-func syncSecrets(ctx context.Context, cl *client.Client, object Object, id string, s *namedSecretsModel, c change,
-	prior *namedSecretsModel, diags *diag.Diagnostics) bool {
+// If-Match. The Secrets' ETag is the Destination's: one that is not expected, the ETag of the state or of the write
+// of the Destination just before, means the Destination changed in Muster since, the error of C-33.FR-8, and nothing
+// is written. prior is nil on create. It reports whether it wrote anything.
+func syncSecrets(ctx context.Context, cl *client.Client, object Object, id, expected string, s *namedSecretsModel,
+	c change, prior *namedSecretsModel, diags *diag.Diagnostics) bool {
 	desired, writeOnly := configuredSecrets(ctx, c, diags)
 	if diags.HasError() {
 		return false
@@ -433,6 +437,10 @@ func syncSecrets(ctx context.Context, cl *client.Client, object Object, id strin
 	list, etag, err := listSecrets(ctx, cl, id)
 	if err != nil {
 		diags.Append(object.ErrorDiagnostics(ctx, "read the Secrets of", err)...)
+		return false
+	}
+	if expected != "" && etag != expected {
+		diags.Append(object.PreconditionFailed())
 		return false
 	}
 	current := map[string]bool{}

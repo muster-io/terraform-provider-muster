@@ -241,8 +241,10 @@ func buttonsAttribute() schema.SingleNestedAttribute {
 			"source": schema.StringAttribute{Required: true, MarkdownDescription: "`organization`, the " +
 				"Organization's button set, or `own`, the buttons of `items`."},
 			"items": schema.ListNestedAttribute{
-				Optional:            true,
-				MarkdownDescription: "With `own`, the buttons that show, in order; Muster ignores them with `organization`.",
+				Optional: true,
+				MarkdownDescription: "With `own`, the buttons that show, in order. Muster ignores them with " +
+					"`organization`, and the state keeps the configured ones; after an import the state has none, so " +
+					"such a configuration plans one update.",
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					"button": schema.StringAttribute{Required: true, MarkdownDescription: "`acknowledge`, " +
 						"`resolve`, `snooze` or `snooze_preset`."},
@@ -608,16 +610,17 @@ func (r *destinationResource[M, P]) apply(ctx context.Context, m *M, dest gen.De
 }
 
 // writeSecrets writes the named Secrets of the planned model m after the write of the Destination, and reads the
-// Destination again when they changed it: a Secret's write gives the Destination a new ETag. prior is nil on
-// create. When a write fails, the Secrets keep their prior values in the state, so that the next apply sends them
-// again.
+// Destination again when they changed it: a Secret's write gives the Destination a new ETag. The etag of m, the
+// ETag of the create or update just before or, when only the Secrets change, of the state, is the one the Secrets
+// must have. prior is nil on create. When a write fails, the Secrets keep their prior values in the state, so that
+// the next apply sends them again.
 func (r *destinationResource[M, P]) writeSecrets(ctx context.Context, m *M, s *namedSecretsModel, c change,
 	prior *namedSecretsModel, diags *diag.Diagnostics) {
 	common := P(m).common()
 	id := common.ID.ValueString()
 	object := r.object(common.Name)
 	var failed diag.Diagnostics
-	wrote := syncSecrets(ctx, r.client, object, id, s, c, prior, &failed)
+	wrote := syncSecrets(ctx, r.client, object, id, common.ETag.ValueString(), s, c, prior, &failed)
 	if wrote {
 		dest, etag, err := r.get(ctx, id)
 		if err != nil {

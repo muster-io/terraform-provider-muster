@@ -69,7 +69,7 @@ variable "tickets_api_key" {
 
 > **NOTE**: [Write-only arguments](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments) are supported in Terraform 1.11 and later.
 
-- `events` (Attributes) The request of the mode `events`, which `events` and `both` need. Muster drops it in the mode `template`, and the state keeps the configured one. (see [below for nested schema](#nestedatt--events))
+- `events` (Attributes) The request of the mode `events`, which `events` and `both` need. Muster drops it in the mode `template`, and the state keeps the configured one; after an import the state has none, so such a configuration plans one update. (see [below for nested schema](#nestedatt--events))
 - `limiter` (Attributes) The rate limit of the Destination's requests, sends and edits together: `limit` requests per `per_seconds` seconds. Left out, 5 per 1 s, Muster's default for an outgoing webhook. (see [below for nested schema](#nestedatt--limiter))
 - `mention_entries` (Attributes List) The Mention entries, in order: whom the Destination's messages mention and on which Loud events. An outgoing webhook takes every target and sends its Mentions as data. Left out, none, which mentions nobody. (see [below for nested schema](#nestedatt--mention_entries))
 - `owning_team_id` (String) The `public_id` of the Muster Team that owns the Destination, which only organizes and filters it: owning it never makes it one of the Team's Destinations, which the Team's Destination entries name. Left out, none.
@@ -77,7 +77,7 @@ variable "tickets_api_key" {
 - `secrets` (Map of String, Sensitive) The named Secrets by name, each a letter or an underscore followed by letters, digits and underscores. Stored in the state and hidden in plans; a Secret that Muster no longer has is set again by the next apply. Conflicts with `secrets_wo`.
 - `secrets_wo` (Map of String, Sensitive, [Write-only](https://developer.hashicorp.com/terraform/language/resources/ephemeral#write-only-arguments)) The named Secrets by name. Write-only: never stored in the plan or the state; needs Terraform 1.11 or OpenTofu 1.11 or later. Sent on create and whenever `secrets_wo_version` changes; a name that Muster does not have is sent whatever the version. Conflicts with `secrets`.
 - `secrets_wo_version` (Number) Change it to send `secrets_wo` again.
-- `template` (Attributes) The request templates of the mode `template`, which `template` and `both` need; each runs on a dry run when the Destination is saved, and one that fails it is refused at its attribute with its line and column. Muster drops them in the mode `events`, and the state keeps the configured ones. (see [below for nested schema](#nestedatt--template))
+- `template` (Attributes) The request templates of the mode `template`, which `template` and `both` need; each runs on a dry run when the Destination is saved, and one that fails it is refused at its attribute with its line and column. Muster drops them in the mode `events`, and the state keeps the configured ones; after an import the state has none, so such a configuration plans one update. (see [below for nested schema](#nestedatt--template))
 
 ### Read-Only
 

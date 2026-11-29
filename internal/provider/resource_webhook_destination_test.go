@@ -243,6 +243,42 @@ func TestWebhookDestinationResource_secretErrors(t *testing.T) {
 	mustOK(t, diags)
 }
 
+// TestWebhookDestinationResource_concurrentChange: an update that changes only the Secrets meets a Destination changed
+// in Muster since the state, a Secret set or a field changed: the error of C-33.FR-8, and no Secret is written.
+func TestWebhookDestinationResource_concurrentChange(t *testing.T) {
+	f := newFakeConfig(t)
+	h := fakeHarness(t, "muster_webhook_destination", f)
+	state, diags := h.create(withConfig(webhookConfig, map[string]any{"secrets": stringMap(map[string]string{
+		"api_key": "k1", "region": "eu"})}))
+	mustOK(t, diags)
+	id := stringAt(t, state, path.Root("id")).ValueString()
+	only := withConfig(webhookConfig, map[string]any{"secrets": stringMap(map[string]string{"api_key": "k2"})})
+	for _, change := range []func(){
+		func() { f.mu.Lock(); f.putSecret(id, "ui"); f.mu.Unlock() },
+		func() { f.change(id, func(o map[string]any) { o["name"] = "by hand" }) },
+	} {
+		change()
+		writes := f.writeCount()
+		_, diags = h.update(state, only)
+		hasError(t, diags, `outgoing webhook Destination "hook" changed in Muster since Terraform last read it`)
+		if f.writeCount() != writes {
+			t.Errorf("%d writes after the Destination changed", f.writeCount()-writes)
+		}
+	}
+	if got := f.secretNames(id); !slices.Equal(got, []string{"api_key", "region", "ui"}) {
+		t.Errorf("Secrets %v", got)
+	}
+
+	// After a refresh, the update writes the Secrets.
+	state, diags = h.read(state)
+	mustOK(t, diags)
+	_, diags = h.update(state, withConfig(only, map[string]any{"name": "by hand"}))
+	mustOK(t, diags)
+	if got := f.secretNames(id); !slices.Equal(got, []string{"api_key"}) {
+		t.Errorf("Secrets %v", got)
+	}
+}
+
 // webhookProblem is a Muster that refuses every create of a Destination with the problem of a template that fails
 // its dry run.
 func webhookProblem(t *testing.T) *fakeMuster {
@@ -777,6 +813,48 @@ func TestAccWebhookDestination_secretBoth(t *testing.T) {
 			PlanOnly:    true,
 			ExpectError: spaced("Conflicting Secret attributes"),
 		}},
+	})
+}
+
+// TestAccWebhookDestination_concurrentChange: the saved plan of a change of the Secrets only meets a Secret set
+// through the API after the plan: the apply fails with the error of C-33.FR-8 and deletes nothing; a new plan and
+// apply succeed (C-33.FR-8, AC-6).
+func TestAccWebhookDestination_concurrentChange(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	var id string
+	two := webhookDestinationConfig(name, `
+  mode    = "events"
+  secrets = { api_key = "k1", region = "eu" }
+`+webhookEvents)
+	one := webhookDestinationConfig(name, `
+  mode    = "events"
+  secrets = { api_key = "k1" }
+`+webhookEvents)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             destinationGone(t, c, &id),
+		Steps: []helperresource.TestStep{
+			{Config: two, Check: captureID(webhookResource, &id)},
+			{
+				Config: one,
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(webhookResource, plancheck.ResourceActionUpdate),
+					changeBetweenPlanAndApply(func() { setSecretByHand(t, c, id, "ui") }),
+				}},
+				ExpectError: spaced(fmt.Sprintf(`outgoing webhook Destination "%s" changed in Muster since Terraform `+
+					`last read it`, name)),
+			},
+			{
+				PreConfig: func() {
+					if got := destinationSecrets(t, c, id); !slices.Equal(got, []string{"api_key", "region", "ui"}) {
+						t.Fatalf("the failed apply changed the Secrets: %v", got)
+					}
+				},
+				Config: one,
+				Check:  expectSecrets(t, c, &id, "api_key"),
+			},
+		},
 	})
 }
 

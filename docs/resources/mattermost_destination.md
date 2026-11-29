@@ -76,7 +76,7 @@ Required:
 
 Optional:
 
-- `items` (Attributes List) With `own`, the buttons that show, in order; Muster ignores them with `organization`. (see [below for nested schema](#nestedatt--buttons--items))
+- `items` (Attributes List) With `own`, the buttons that show, in order. Muster ignores them with `organization`, and the state keeps the configured ones; after an import the state has none, so such a configuration plans one update. (see [below for nested schema](#nestedatt--buttons--items))
 
 <a id="nestedatt--buttons--items"></a>
 ### Nested Schema for `buttons.items`
