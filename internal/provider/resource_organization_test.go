@@ -661,6 +661,18 @@ func TestAccOrganization_heartbeatURL(t *testing.T) {
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
 		Steps: []helperresource.TestStep{
 			{
+				// First, since the destroy at the end plans the configuration of the last step.
+				Config: organizationConfig(fmt.Sprintf(`
+  outgoing_heartbeat = {
+    url            = %q
+    url_wo         = %q
+    url_wo_version = 3
+  }
+`, url, url)),
+				PlanOnly:    true,
+				ExpectError: regexp.MustCompile(`Conflicting Secret attributes`),
+			},
+			{
 				Config: sensitive,
 				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
 					plancheck.ExpectSensitiveValue(organizationResource,
@@ -700,17 +712,6 @@ func TestAccOrganization_heartbeatURL(t *testing.T) {
 				Config: writeOnly(url+"-wo2", 2),
 				Check: helperresource.ComposeTestCheckFunc(stateLacks(url),
 					expectSecretChanges(t, c, action, pointer, &before, 5)),
-			},
-			{
-				Config: organizationConfig(fmt.Sprintf(`
-  outgoing_heartbeat = {
-    url            = %q
-    url_wo         = %q
-    url_wo_version = 3
-  }
-`, url, url)),
-				PlanOnly:    true,
-				ExpectError: regexp.MustCompile(`Conflicting Secret attributes`),
 			},
 		},
 	})
