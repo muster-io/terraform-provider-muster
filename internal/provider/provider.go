@@ -207,11 +207,17 @@ func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
 		newWebhookDestinationResource,
 		newLookupTableResource,
 		newLinkRuleResource,
+		newTeamResource,
+		newTeamDestinationsResource,
+		newTeamMemberResource,
+		newScheduleResource,
 	}
 }
 
 func (p *musterProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newConnectionDataSource,
+		newUserDataSource,
+		newTeamDataSource,
 	}
 }

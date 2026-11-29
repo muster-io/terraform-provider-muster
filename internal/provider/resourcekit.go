@@ -301,6 +301,11 @@ type SharedWrite[T any] struct {
 	Unchanged func(current T) bool
 	// Write sends the change with the ETag of the fresh read.
 	Write func(ctx context.Context, current T, etag string) error
+	// Verb names the Write in its diagnostics, such as "delete"; empty is "update".
+	Verb string
+	// NameOf names the object in the diagnostics after the fresh read, for a resource that does not hold its name;
+	// nil keeps Object.Name.
+	NameOf func(current T) string
 }
 
 // Run runs the write; a part that changed since the prior state, or a 412, ends in PreconditionFailed without a retry.
@@ -311,11 +316,20 @@ func (w SharedWrite[T]) Run(ctx context.Context) diag.Diagnostics {
 	if err != nil {
 		return w.Object.ErrorDiagnostics(ctx, "read", err)
 	}
+	if w.NameOf != nil {
+		if name := w.NameOf(current); name != "" {
+			w.Object.Name = name
+		}
+	}
 	if w.Unchanged != nil && !w.Unchanged(current) {
 		return diag.Diagnostics{w.Object.PreconditionFailed()}
 	}
+	verb := w.Verb
+	if verb == "" {
+		verb = "update"
+	}
 	if err := w.Write(ctx, current, etag); err != nil {
-		return w.Object.ErrorDiagnostics(ctx, "update", err)
+		return w.Object.ErrorDiagnostics(ctx, verb, err)
 	}
 	return nil
 }
