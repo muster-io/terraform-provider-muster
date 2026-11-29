@@ -81,7 +81,7 @@ resource "muster_schedule" "payments" {
 ### Optional
 
 - `gap_alert` (String) Whether the Schedule reports its gaps as the Internal alert `MusterScheduleGap`: `by_default`, while it is its Team's main Schedule, `on` or `off`. Defaults to `by_default`.
-- `main` (Boolean) Whether the Schedule is its Team's main Schedule, whose On-call is the Team's. `true` makes it main and the previous main Schedule not; Muster refuses `false` on the main Schedule: set `true` on another one. Left out, Muster's: the first Schedule of a Team is main, and stays main until another one is made main.
+- `main` (Boolean) Whether the Schedule is its Team's main Schedule, whose On-call is the Team's. `true` makes it main and the previous main Schedule not, which changes that Schedule in Muster: a write of it in the same apply stops as changed in Muster since Terraform last read it, and the next plan reads it. Muster refuses `false` on the main Schedule: set `true` on another one. Left out, Muster's: the first Schedule of a Team is main, and stays main until another one is made main.
 - `rotation_layers` (Attributes List) The Rotation layers, from the lowest to the highest; a higher one overrides those below. A layer is matched to the state by its position and keeps its `id` there; a layer added after the last is new, and one left out at the end is deleted. Defaults to none. (see [below for nested schema](#nestedatt--rotation_layers))
 - `time_zone` (String) The IANA time zone of the Schedule, such as `Europe/Berlin`, in which its handovers and limits are wall-clock times. Left out, the Organization's time zone when the Schedule is created, which it keeps after.
 

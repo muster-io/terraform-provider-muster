@@ -460,6 +460,12 @@ resource "muster_schedule" "other" {
 					helperresource.TestCheckResourceAttr("muster_schedule.other", "main", "true"),
 					helperresource.TestCheckResourceAttr("muster_schedule.other", "gap_alert", "by_default")),
 			},
+			{
+				// The first Schedule lost main, which gave it a new ETag; the destroy at the end of the test does not
+				// refresh, so the state reads it first, as terraform destroy does.
+				RefreshState: true,
+				Check:        helperresource.TestCheckResourceAttr(scheduleResource, "main", "false"),
+			},
 		},
 	})
 }
