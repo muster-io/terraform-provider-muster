@@ -432,11 +432,12 @@ func (r *connectionResource[M, P]) body(ctx context.Context, m *M, c change, dia
 	return P(m).input(ctx, shared, c, diags)
 }
 
-// addressChanged reports whether an update changes the address of a Connection, as urlOf compares them: Muster sends
-// a stored bot token only to the address it was entered for, so a new address needs the token again.
+// addressChanged reports whether an update changes the address of a Connection: Muster sends a stored bot token only
+// to the address it was entered for, so a new address needs the token again. The comparison is exact, since Muster
+// compares a Mattermost server URL as sent; it never flaps, because urlOf keeps the prior value in the state while
+// Muster's differs from it only by a trailing slash.
 func addressChanged(planned, prior types.String) bool {
-	return known(planned) && known(prior) &&
-		strings.TrimRight(planned.ValueString(), "/") != strings.TrimRight(prior.ValueString(), "/")
+	return known(planned) && known(prior) && planned.ValueString() != prior.ValueString()
 }
 
 // configuredSecret is the Secret name under base that the configuration holds, whatever the version of its

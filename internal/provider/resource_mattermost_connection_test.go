@@ -246,15 +246,18 @@ func TestConnectionResources_addressChange(t *testing.T) {
 
 			state, diags := h.create(base)
 			mustOK(t, diags)
-			state, diags = h.update(state, withConfig(base, map[string]any{attr: "http://one.example.org/"}))
+			state, diags = h.update(state, withConfig(base, map[string]any{"name": "renamed"}))
 			mustOK(t, diags)
 			if _, sent := botToken(); sent {
-				t.Error("a trailing slash sent the bot token again")
+				t.Error("an update that keeps the address sent the bot token again")
 			}
-			_, diags = h.update(state, withConfig(base, map[string]any{attr: "http://two.example.org"}))
-			mustOK(t, diags)
-			if got, _ := botToken(); got != tc.config["bot_token"] {
-				t.Errorf("a new address sent the bot token %v", got)
+			// Muster compares a Mattermost server URL as sent, so a trailing slash is a new address too.
+			for _, address := range []string{"http://one.example.org/", "http://two.example.org"} {
+				state, diags = h.update(state, withConfig(base, map[string]any{attr: address}))
+				mustOK(t, diags)
+				if got, _ := botToken(); got != tc.config["bot_token"] {
+					t.Errorf("the address %s sent the bot token %v", address, got)
+				}
 			}
 
 			writeOnly := withConfig(base, map[string]any{"bot_token": nil, "bot_token_wo": "wo-token",
