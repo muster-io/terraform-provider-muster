@@ -36,14 +36,13 @@ func TestLookupTableResource_lifecycle(t *testing.T) {
 	mustOK(t, diags)
 	w := f.lastWrite(http.MethodPost)
 	if w.body["managed_by"] != "terraform" || w.body["description"] != "" || jsonText(t, w.body["columns"]) !=
-		`["address","datasource_uid"]` || jsonText(t, w.body["entries"]) != `[{"key":"prod","values":{"address":`+
-		`"https://grafana.example.org","datasource_uid":"p1"}},{"key":"dev","values":{"address":`+
-		`"https://grafana-dev.example.org","datasource_uid":"d1"}}]` {
+		`["address","datasource_uid"]` || rowsText(map[string]any{"entries": w.body["entries"]}) != "prod=p1 dev=d1" &&
+		rowsText(map[string]any{"entries": w.body["entries"]}) != "dev=d1 prod=p1" {
 		t.Fatalf("create body %v", w.body)
 	}
-	// Muster keeps the rows in the order of their keys; the state keeps the configuration's.
+	// Muster keeps the rows in the order of their keys, which a set of rows does not see.
 	id := stringAt(t, state, path.Root("id")).ValueString()
-	if !strings.HasPrefix(id, "TB") || stringAt(t, state, path.Root("entries").AtListIndex(0).AtName("key")).ValueString() != "prod" {
+	if !strings.HasPrefix(id, "TB") || len(attribute[types.Set](t, state, path.Root("entries")).Elements()) != 2 {
 		t.Fatalf("state %v", state.Raw)
 	}
 	refreshed, diags := h.read(state)
@@ -51,16 +50,21 @@ func TestLookupTableResource_lifecycle(t *testing.T) {
 	if !refreshed.Raw.Equal(state.Raw) {
 		t.Fatalf("refreshed %v, created %v", refreshed.Raw, state.Raw)
 	}
+	planned := h.state(lookupTableConfig)
+	if !attribute[types.Set](t, planned, path.Root("entries")).Equal(attribute[types.Set](t, state,
+		path.Root("entries"))) {
+		t.Fatal("the rows as read differ from the configuration's")
+	}
 
-	// A row added in Muster goes after the configuration's.
+	// A row added in Muster shows in the state.
 	f.change(id, func(o map[string]any) {
 		o["entries"] = append([]any{map[string]any{"key": "a-new", "values": map[string]any{"address": "x",
 			"datasource_uid": "y"}}}, o["entries"].([]any)...)
 	})
 	state, diags = h.read(state)
 	mustOK(t, diags)
-	if got := stringAt(t, state, path.Root("entries").AtListIndex(2).AtName("key")); got.ValueString() != "a-new" {
-		t.Fatalf("entries %s", attribute[types.List](t, state, path.Root("entries")))
+	if got := attribute[types.Set](t, state, path.Root("entries")); len(got.Elements()) != 3 {
+		t.Fatalf("entries %s", got)
 	}
 
 	state, diags = h.update(state, withConfig(lookupTableConfig, map[string]any{"description": "Grafana",
@@ -95,10 +99,14 @@ func TestLookupTableResource_lifecycle(t *testing.T) {
 func TestLookupTableResource_errors(t *testing.T) {
 	f := newFakeConfig(t)
 	h := fakeHarness(t, "muster_lookup_table", f)
+	// A row of a set has no index: the error names the pointer.
 	f.failNext(http.MethodPost, "/lookup-tables", http.StatusUnprocessableEntity, "validation_failed",
 		"/entries/1/values")
 	_, diags := h.create(lookupTableConfig)
-	errorAt(t, diags, path.Root("entries").AtListIndex(1).AtName("values"), "invalid_format")
+	hasError(t, diags, `invalid_format at "/entries/1/values"`)
+	f.failNext(http.MethodPost, "/lookup-tables", http.StatusUnprocessableEntity, "validation_failed", "/columns")
+	_, diags = h.create(lookupTableConfig)
+	errorAt(t, diags, path.Root("columns"), "invalid_format")
 
 	state, diags := h.create(lookupTableConfig)
 	mustOK(t, diags)
@@ -113,7 +121,7 @@ func TestLookupTableResource_errors(t *testing.T) {
 	imported, diags := h.importAndRead(id)
 	mustOK(t, diags)
 	if stringAt(t, imported, path.Root("description")).ValueString() != "by hand" ||
-		len(attribute[types.List](t, imported, path.Root("entries")).Elements()) != 2 {
+		len(attribute[types.Set](t, imported, path.Root("entries")).Elements()) != 2 {
 		t.Fatalf("imported %v", imported.Raw)
 	}
 }
@@ -209,7 +217,7 @@ func TestAccLookupTable_basic(t *testing.T) {
 						}
 						return nil
 					}),
-					helperresource.TestCheckResourceAttr(lookupTableResource, "entries.0.key", "prod"),
+					helperresource.TestCheckResourceAttr(lookupTableResource, "entries.#", "3"),
 					noAttributes(lookupTableResource, "managed_by", "created_at")),
 			},
 			{

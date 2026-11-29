@@ -37,7 +37,7 @@ resource "muster_lookup_table" "grafana" {
 ### Optional
 
 - `description` (String) The description. Defaults to empty.
-- `entries` (Attributes List) The rows, each with its own key and a value for every column. Muster keeps them in the order of their keys; the state keeps the configuration's order. Defaults to none. (see [below for nested schema](#nestedatt--entries))
+- `entries` (Attributes Set) The rows, each with a key of its own and a value for every column. A set: Muster keeps the rows in the order of their keys. Defaults to none. (see [below for nested schema](#nestedatt--entries))
 
 ### Read-Only
 

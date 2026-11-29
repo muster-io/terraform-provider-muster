@@ -4,16 +4,14 @@
 package provider
 
 import (
-	"cmp"
 	"context"
-	"slices"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
-	"github.com/hashicorp/terraform-plugin-framework/resource/schema/listdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/setdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringdefault"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
@@ -44,7 +42,7 @@ type lookupTableModel struct {
 	Name        types.String `tfsdk:"name"`
 	Description types.String `tfsdk:"description"`
 	Columns     types.List   `tfsdk:"columns"`
-	Entries     types.List   `tfsdk:"entries"`
+	Entries     types.Set    `tfsdk:"entries"`
 }
 
 type lookupEntryModel struct {
@@ -72,17 +70,17 @@ var lookupTableSchema = schema.Schema{
 			MarkdownDescription: "The description. Defaults to empty."},
 		"columns": schema.ListAttribute{Required: true, ElementType: types.StringType,
 			MarkdownDescription: "The names of the columns, in order, each once."},
-		"entries": schema.ListNestedAttribute{
+		"entries": schema.SetNestedAttribute{
 			Optional: true, Computed: true,
-			MarkdownDescription: "The rows, each with its own key and a value for every column. Muster keeps them " +
-				"in the order of their keys; the state keeps the configuration's order. Defaults to none.",
+			MarkdownDescription: "The rows, each with a key of its own and a value for every column. A set: Muster " +
+				"keeps the rows in the order of their keys. Defaults to none.",
 			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				"key": schema.StringAttribute{Required: true, MarkdownDescription: "The row's key, such as an " +
 					"environment."},
 				"values": schema.MapAttribute{Required: true, ElementType: types.StringType,
 					MarkdownDescription: "The row's value of each column, by the column's name."},
 			}},
-			Default: listdefault.StaticValue(types.ListValueMust(lookupEntryType, []attr.Value{})),
+			Default: setdefault.StaticValue(types.SetValueMust(lookupEntryType, []attr.Value{})),
 		},
 	},
 }
@@ -132,7 +130,7 @@ func (r *lookupTableResource) Create(ctx context.Context, req resource.CreateReq
 		resp.Diagnostics.Append(lookupTableObject(plan.Name).ErrorDiagnostics(ctx, "create", err)...)
 		return
 	}
-	storeLookupTable(ctx, table, etag, plan, &resp.State, &resp.Diagnostics)
+	storeLookupTable(ctx, table, etag, &resp.State, &resp.Diagnostics)
 }
 
 func (r *lookupTableResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -153,7 +151,7 @@ func (r *lookupTableResource) Read(ctx context.Context, req resource.ReadRequest
 		resp.Diagnostics.Append(lookupTableObject(name).ErrorDiagnostics(ctx, "read", err)...)
 		return
 	}
-	storeLookupTable(ctx, table, etag, prior, &resp.State, &resp.Diagnostics)
+	storeLookupTable(ctx, table, etag, &resp.State, &resp.Diagnostics)
 }
 
 func (r *lookupTableResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -178,7 +176,7 @@ func (r *lookupTableResource) Update(ctx context.Context, req resource.UpdateReq
 		resp.Diagnostics.Append(lookupTableObject(state.Name).ErrorDiagnostics(ctx, "update", err)...)
 		return
 	}
-	storeLookupTable(ctx, table, etag, plan, &resp.State, &resp.Diagnostics)
+	storeLookupTable(ctx, table, etag, &resp.State, &resp.Diagnostics)
 }
 
 func (r *lookupTableResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
@@ -211,7 +209,7 @@ func (m lookupTableModel) input(ctx context.Context, diags *diag.Diagnostics) ge
 	columns, _ := asList[string](ctx, m.Columns, diags)
 	in := gen.LookupTableBase{Name: m.Name.ValueString(), Description: &description, Columns: nonNil(columns),
 		Entries: []gen.LookupEntry{}}
-	entries, _ := asList[lookupEntryModel](ctx, m.Entries, diags)
+	entries, _ := asSet[lookupEntryModel](ctx, m.Entries, diags)
 	for _, e := range entries {
 		values := map[string]string{}
 		if known(e.Values) {
@@ -223,51 +221,29 @@ func (m lookupTableModel) input(ctx context.Context, diags *diag.Diagnostics) ge
 	return in
 }
 
-// storeLookupTable writes the read table into state, its rows in the order of prior's keys: Muster keeps them in the
-// order of their keys.
-func storeLookupTable(ctx context.Context, t *gen.LookupTable, etag string, prior lookupTableModel, state *tfsdk.State,
+func storeLookupTable(ctx context.Context, t *gen.LookupTable, etag string, state *tfsdk.State,
 	diags *diag.Diagnostics) {
 	description := ""
 	if t.Description != nil {
 		description = *t.Description
 	}
-	order := map[string]int{}
-	if entries, ok := asList[lookupEntryModel](ctx, prior.Entries, diags); ok {
-		for i, e := range entries {
-			order[e.Key.ValueString()] = i
-		}
-	}
-	rows := make([]gen.LookupEntry, len(t.Entries))
-	copy(rows, t.Entries)
-	sortByPrior(rows, order, func(e gen.LookupEntry) string { return e.Key })
-	entries := make([]lookupEntryModel, 0, len(rows))
-	for _, e := range rows {
+	entries := make([]lookupEntryModel, 0, len(t.Entries))
+	for _, e := range t.Entries {
 		values, d := types.MapValueFrom(ctx, types.StringType, nonNilMap(e.Values))
 		diags.Append(d...)
 		entries = append(entries, lookupEntryModel{Key: types.StringValue(e.Key), Values: values})
 	}
+	rows, d := types.SetValueFrom(ctx, lookupEntryType, entries)
+	diags.Append(d...)
 	if etag == "" && t.Etag != nil {
 		etag = *t.Etag
 	}
 	m := lookupTableModel{ID: types.StringValue(t.Id), ETag: types.StringValue(etag), Name: types.StringValue(t.Name),
-		Description: types.StringValue(description), Columns: listOf(ctx, nil, t.Columns, diags),
-		Entries: listOf(ctx, lookupEntryType, entries, diags)}
+		Description: types.StringValue(description), Columns: listOf(ctx, nil, t.Columns, diags), Entries: rows}
 	if diags.HasError() {
 		return
 	}
 	diags.Append(state.Set(ctx, m)...)
-}
-
-// sortByPrior orders items stably by the position of their key in order; an item whose key it lacks goes after
-// those it has, in its own order.
-func sortByPrior[T any](items []T, order map[string]int, key func(T) string) {
-	position := func(item T) int {
-		if i, ok := order[key(item)]; ok {
-			return i
-		}
-		return len(order)
-	}
-	slices.SortStableFunc(items, func(a, b T) int { return cmp.Compare(position(a), position(b)) })
 }
 
 func nonNilMap(m map[string]string) map[string]string {
