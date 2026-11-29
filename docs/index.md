@@ -53,8 +53,8 @@ variable "muster_token" {
 
 ## Authentication
 
-1. In Muster, an Admin creates a Service account, such as `terraform`, with the Admin Role, and a token for it, in
-   the web UI or through the API (`createServiceAccount`, then `createServiceAccountToken`).
+1. In Muster, an Admin creates a Service account, such as `terraform`, with the Admin Role, in the web UI or through
+   the API (`createServiceAccount`), and a token for it in the web UI, under **Access**, then **Service accounts**.
 2. The pipeline that runs Terraform or OpenTofu sets that token in `MUSTER_TOKEN`, or in the provider's `token`, and
    Muster's public URL in `MUSTER_ENDPOINT`, or in `endpoint`.
 
@@ -72,8 +72,8 @@ status, which only the Admin Role may read, so the same call checks the token, i
   `0.0.0-dev`, a pre-release, or a build with a suffix such as `0.2.1-5-gabc1234` — cannot be compared: the provider
   goes on with a warning.
 - **Terraform** 1.11 or newer, or **OpenTofu** 1.11 or newer: the write-only attributes (`*_wo`) of Secrets need them.
-  The sensitive attributes of Secrets also work on older releases, which are not tested beyond a check that they
-  refuse the write-only ones.
+  The sensitive attributes of Secrets also work on older releases; on Terraform 1.10 and OpenTofu 1.10 the tests
+  check that `*_wo` is refused and that the sensitive form applies.
 
 The [Compatibility](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/compatibility) guide
 has the versions of each release.

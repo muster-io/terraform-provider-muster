@@ -68,7 +68,9 @@ bot_token_wo is write-only, which needs Terraform 1.11 or OpenTofu 1.11 or later
 with bot_token, which is stored in the state.
 ```
 
-The sensitive attributes keep working there, but older CLIs are not tested beyond this refusal: see
+The sensitive attributes keep working there. On Terraform 1.10 and OpenTofu 1.10 the tests check that `*_wo` is
+refused and that the sensitive form applies, for the Mattermost Connection, the outgoing webhook Destination and the
+OIDC settings; older CLIs are not tested: see
 [Compatibility](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/compatibility).
 
 ## Changes made outside Terraform

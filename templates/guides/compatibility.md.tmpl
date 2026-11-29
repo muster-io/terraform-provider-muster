@@ -36,6 +36,7 @@ The provider is `muster-io/muster` in the Terraform Registry and in the OpenTofu
   OpenTofu, against `muster dev` of the Muster version the provider is built against; every day the newest of each
   also runs against Muster's development build.
 - **Older CLIs.** Terraform 1.10, OpenTofu 1.10 and older have no write-only attributes: a configuration that sets a
-  `*_wo` attribute fails validation with an error that names 1.11, which the tests check on Terraform 1.10 and
-  OpenTofu 1.10. The sensitive attributes of Secrets may work on them, but they are not tested: see
-  [Secrets](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/secrets).
+  `*_wo` attribute fails validation with an error that names 1.11. On Terraform 1.10 and OpenTofu 1.10 the tests check
+  that `*_wo` is refused and that the sensitive form applies, for the Mattermost Connection, the outgoing webhook
+  Destination and the OIDC settings; the rest of the provider is not tested on them, nor anything on older versions:
+  see [Secrets](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/secrets).

@@ -62,8 +62,8 @@ Admin Role".
   any other version — a development build such as `0.0.0-dev`, a pre-release, or a build with a suffix such as
   `0.2.1-5-gabc1234` — passes with a warning that it cannot be compared.
 - **Terraform** 1.11 or newer, or **OpenTofu** 1.11 or newer, the first with write-only attributes, which the Secrets'
-  `*_wo` attributes need. The sensitive attributes of Secrets also work on older CLIs, which are tested only for
-  refusing the write-only ones.
+  `*_wo` attributes need. The sensitive attributes of Secrets also work on older CLIs; on Terraform 1.10 and OpenTofu
+  1.10 the tests check that `*_wo` is refused and that the sensitive form applies.
 
 Each release's notes name the Muster versions it works with; [Compatibility](docs/guides/compatibility.md) lists them
 for every release.

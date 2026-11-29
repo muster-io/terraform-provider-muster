@@ -23,20 +23,18 @@ Muster's System status, which only Admins may read, to check the token and Muste
 3. On its page, create a token, such as `ci`. Muster shows its value, which starts with `mstr_sat_`, once: put it into
    the secret store of the pipeline that runs Terraform or OpenTofu.
 
-An Admin can do the same through the API, with `createServiceAccount` and `createServiceAccountToken`, here with a
-Personal access token of their own in `ADMIN_TOKEN`:
+An Admin can also create the Service account through the API, with `createServiceAccount`, here with a Personal
+access token of their own in `ADMIN_TOKEN`:
 
 ```shell
 curl -fsS -X POST "$MUSTER_ENDPOINT/api/v1/service-accounts" \
   -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
   -d '{"name": "terraform", "role": "admin"}'
 # {"id": "<service account id>", "name": "terraform", "role": "admin", ...}
-
-curl -fsS -X POST "$MUSTER_ENDPOINT/api/v1/service-accounts/<service account id>/tokens" \
-  -H "Authorization: Bearer $ADMIN_TOKEN" -H 'Content-Type: application/json' \
-  -d '{"name": "ci"}'
-# {"token": {...}, "value": "mstr_sat_..."}
 ```
+
+Its token is created in the web UI, under **Access**, then **Service accounts**, as in step 3: Muster creates a
+Service account token only for a person signed in to the web UI, since a token can never make another token.
 
 ## 2. Configure the provider
 
