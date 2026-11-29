@@ -211,6 +211,11 @@ func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
 		newTeamDestinationsResource,
 		newTeamMemberResource,
 		newScheduleResource,
+		newEscalationChainResource,
+		newTeamEscalationChainsResource,
+		newRouteResource,
+		newDefaultRouteResource,
+		newRouteOrderResource,
 	}
 }
 

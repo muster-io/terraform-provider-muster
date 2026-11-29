@@ -1,0 +1,1048 @@
+// SPDX-License-Identifier: MIT
+// Copyright The Muster Authors
+
+package provider_test
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"regexp"
+	"slices"
+	"sort"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
+	helperresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/muster-io/terraform-provider-muster/internal/acctest"
+	"github.com/muster-io/terraform-provider-muster/internal/client"
+	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
+)
+
+// fakeRouting is a fakeMuster that serves the Routes with the order and the ETag of their list, the Default route
+// among them, the Route profiles and the Escalation chains, as muster dev answers them.
+type fakeRouting struct {
+	*fakeMuster
+	// order is the Routes but the Default route, in evaluation order; listVersion the ETag of the list.
+	order       []string
+	listVersion int
+}
+
+const fakeDefaultRoute = "RT00000DEFAULT"
+
+var fakeGroupKey = []any{"alertname", "severity", "cluster"}
+
+// fakePolicy is the policy of a profile as muster dev reads it.
+func fakePolicy(profile string) map[string]any {
+	p := map[string]any{"ack_timeout": map[string]any{"enabled": true, "first_interval_seconds": 900.0},
+		"auto_unacknowledge": false, "grace_period_seconds": 900.0, "language": "en",
+		"reminders":             map[string]any{"cap_seconds": 86400.0, "enabled": true, "first_interval_seconds": 14400.0},
+		"reopen_window_seconds": 900.0, "snooze_durations_seconds": []any{3600.0, 14400.0, 86400.0},
+		"storm_threshold": 20.0, "templates": map[string]any{"ack_timeout_notice": nil, "line": nil, "root_message": nil},
+		"thread_batching_window_seconds": 60.0, "urgent_rise_removes_ack": true}
+	if profile == "informational" {
+		p["ack_timeout"].(map[string]any)["enabled"] = false
+		p["reminders"].(map[string]any)["enabled"] = false
+		p["snooze_durations_seconds"] = []any{86400.0, 259200.0, 604800.0}
+	}
+	return p
+}
+
+func newFakeRouting(t *testing.T) *fakeRouting {
+	t.Helper()
+	f := &fakeRouting{fakeMuster: &fakeMuster{t: t, objects: map[string]map[string]any{}, version: map[string]int{},
+		tokens: map[string][]map[string]any{}}, listVersion: 1}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/routes", f.listRoutes)
+	mux.HandleFunc("POST /api/v1/routes", f.createRoute)
+	mux.HandleFunc("/api/v1/routes/{id}", f.routeObject)
+	mux.HandleFunc("PUT /api/v1/route-order", f.reorder)
+	mux.HandleFunc("GET /api/v1/route-profiles", f.profiles)
+	mux.HandleFunc("POST /api/v1/escalation-chains", f.createChain)
+	mux.HandleFunc("/api/v1/escalation-chains/{id}", f.chainObject)
+	f.srv = httptest.NewServer(f.failing(mux))
+	t.Cleanup(f.srv.Close)
+	o := map[string]any{"id": fakeDefaultRoute, "is_default": true, "created_at": "2026-11-29T10:00:00Z"}
+	applyRouteWrite(o, map[string]any{"name": "Default", "description": "Takes every Alert no other Route took.",
+		"matchers": []any{}, "group_key": fakeGroupKey, "policy": fakePolicy("paging")}, true)
+	f.objects[fakeDefaultRoute], f.version[fakeDefaultRoute] = o, 1
+	o["etag"] = f.etag(fakeDefaultRoute)
+	return f
+}
+
+// applyRouteWrite stores a write of a Route as Muster reads it back: an omitted field keeps the stored one, or takes
+// Muster's default on create; a template left out keeps the stored one, or is the built-in one on create; the entries
+// are in the order of their ids, any without a condition; and the labels in the message are computed without labels
+// of the Route's own.
+func applyRouteWrite(o, body map[string]any, creating bool) {
+	for _, k := range []string{"name", "matchers", "group_key"} {
+		if v, ok := body[k]; ok {
+			o[k] = v
+		}
+	}
+	defaults := map[string]any{"description": "", "minimum_severity": "none", "destination_entries": []any{},
+		"chain_entries": []any{}, "deliver_to_teams": false, "run_team_chains": true, "owning_team_id": nil,
+		"own_message_labels": false, "managed_by": nil}
+	for k, empty := range defaults {
+		if v, ok := body[k]; ok {
+			o[k] = v
+		} else if creating {
+			o[k] = empty
+		}
+	}
+	for list, key := range map[string]string{"destination_entries": "destination_id", "chain_entries": "chain_id"} {
+		entries := o[list].([]any)
+		for _, e := range entries {
+			if entry := e.(map[string]any); entry["severity_condition"] == nil {
+				entry["severity_condition"] = "any"
+			}
+		}
+		sort.Slice(entries, func(i, j int) bool {
+			return entries[i].(map[string]any)[key].(string) < entries[j].(map[string]any)[key].(string)
+		})
+	}
+	if p, ok := body["policy"].(map[string]any); ok {
+		stored, _ := o["policy"].(map[string]any)
+		templates := map[string]any{"ack_timeout_notice": nil, "line": nil, "root_message": nil}
+		if stored != nil {
+			templates = stored["templates"].(map[string]any)
+		}
+		in, _ := p["templates"].(map[string]any)
+		for k, v := range in {
+			templates[k] = v
+		}
+		p["templates"] = templates
+		o["policy"] = p
+	}
+	if o["own_message_labels"] == true {
+		if labels, ok := body["message_labels"]; ok {
+			o["message_labels"] = labels
+		}
+	} else {
+		o["message_labels"] = []any{"cluster", "team", "namespace"}
+	}
+	o["urgent"] = o["minimum_severity"] == "critical"
+	ids := []any{}
+	for _, e := range o["destination_entries"].([]any) {
+		ids = append(ids, e.(map[string]any)["destination_id"])
+	}
+	o["destination_ids"], o["destinations"], o["chains"] = ids, []any{}, []any{}
+	o["owning_team"], o["storm_active"] = nil, false
+	if o["open_alert_group_count"] == nil {
+		o["open_alert_group_count"] = 0
+	}
+}
+
+func (f *fakeRouting) listETag() string {
+	return `"` + strconv.Itoa(f.listVersion) + `"`
+}
+
+// list is the Routes in evaluation order, the Default route last, each with its position.
+func (f *fakeRouting) list() map[string]any {
+	items := []any{}
+	for i, id := range append(append([]string{}, f.order...), fakeDefaultRoute) {
+		o := f.objects[id]
+		o["position"] = i
+		items = append(items, o)
+	}
+	return map[string]any{"items": items}
+}
+
+func (f *fakeRouting) listRoutes(w http.ResponseWriter, _ *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fakeJSON(w, http.StatusOK, f.listETag(), f.list())
+}
+
+func (f *fakeRouting) createRoute(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	body := f.body(r)
+	id := f.newID("RT")
+	o := map[string]any{"id": id, "is_default": false, "created_at": "2026-11-29T10:00:00Z"}
+	applyRouteWrite(o, body, true)
+	f.objects[id], f.version[id] = o, 1
+	o["etag"] = f.etag(id)
+	f.order = append(f.order, id)
+	f.listVersion++
+	f.list()
+	fakeJSON(w, http.StatusCreated, f.etag(id), o)
+}
+
+// routeProblem answers a problem of the type name, with the members of extra.
+func routeProblem(w http.ResponseWriter, status int, name, detail string, extra map[string]any) {
+	p := map[string]any{"type": "https://muster-io.github.io/muster/problems/" + name, "title": http.StatusText(status),
+		"status": status, "detail": detail}
+	for k, v := range extra {
+		p[k] = v
+	}
+	w.Header().Set("Content-Type", "application/problem+json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(p)
+}
+
+// routeObject serves the reads, updates and deletes of a Route: the Default route has no Matchers and is never
+// deleted, and a Route with open Alert Groups refuses its delete.
+func (f *fakeRouting) routeObject(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := r.PathValue("id")
+	o, ok := f.objects[id]
+	if !ok || !strings.HasPrefix(id, "RT") {
+		fakeProblem(w, http.StatusNotFound, "not_found", "")
+		return
+	}
+	f.list()
+	ifMatch := r.Header.Get("If-Match")
+	switch r.Method {
+	case http.MethodGet:
+		fakeJSON(w, http.StatusOK, f.etag(id), o)
+	case http.MethodPut:
+		body := f.body(r)
+		if ifMatch != f.etag(id) {
+			fakeProblem(w, http.StatusPreconditionFailed, "precondition_failed", "")
+			return
+		}
+		if matchers, _ := body["matchers"].([]any); o["is_default"] == true && len(matchers) > 0 {
+			fakeProblem(w, http.StatusUnprocessableEntity, "validation_failed", "/matchers")
+			return
+		}
+		applyRouteWrite(o, body, false)
+		f.version[id]++
+		o["etag"] = f.etag(id)
+		fakeJSON(w, http.StatusOK, f.etag(id), o)
+	case http.MethodDelete:
+		f.body(r)
+		switch {
+		case o["is_default"] == true:
+			routeProblem(w, http.StatusConflict, "default-route-immutable", "The Default route is always last.", nil)
+			return
+		case ifMatch != "" && ifMatch != f.etag(id):
+			fakeProblem(w, http.StatusPreconditionFailed, "precondition_failed", "")
+			return
+		case o["open_alert_group_count"] != 0:
+			routeProblem(w, http.StatusConflict, "route-has-open-alert-groups", "The Route still has open Alert "+
+				"Groups; move them to the Default route first.",
+				map[string]any{"open_alert_group_count": o["open_alert_group_count"]})
+			return
+		}
+		delete(f.objects, id)
+		f.order = slices.DeleteFunc(f.order, func(other string) bool { return other == id })
+		f.listVersion++
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		fakeProblem(w, http.StatusMethodNotAllowed, "method", "")
+	}
+}
+
+// reorder serves reorderRoutes: the ETag of the list, every Route but the Default route, each once.
+func (f *fakeRouting) reorder(w http.ResponseWriter, r *http.Request) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	body := f.body(r)
+	if r.Header.Get("If-Match") != f.listETag() {
+		fakeProblem(w, http.StatusPreconditionFailed, "precondition_failed", "")
+		return
+	}
+	var ids []string
+	for _, id := range body["route_ids"].([]any) {
+		ids = append(ids, id.(string))
+	}
+	if slices.Contains(ids, fakeDefaultRoute) {
+		routeProblem(w, http.StatusConflict, "default-route-immutable", "The Default route is always last.", nil)
+		return
+	}
+	if strings.Join(slices.Sorted(slices.Values(ids)), " ") != strings.Join(slices.Sorted(slices.Values(f.order)), " ") {
+		p := map[string]any{"type": "https://muster-io.github.io/muster/problems/validation-failed",
+			"title": "Validation failed", "status": 422, "errors": []map[string]any{{"pointer": "/route_ids",
+				"code": "route_set_mismatch"}}}
+		w.Header().Set("Content-Type", "application/problem+json")
+		w.WriteHeader(http.StatusUnprocessableEntity)
+		_ = json.NewEncoder(w).Encode(p)
+		return
+	}
+	f.order = ids
+	f.listVersion++
+	fakeJSON(w, http.StatusOK, f.listETag(), f.list())
+}
+
+func (f *fakeRouting) profiles(w http.ResponseWriter, _ *http.Request) {
+	items := []any{}
+	for _, id := range []string{"paging", "informational"} {
+		items = append(items, map[string]any{"id": id, "name": id, "minimum_severity": "none", "urgent": false,
+			"group_key": fakeGroupKey, "policy": fakePolicy(id)})
+	}
+	fakeJSON(w, http.StatusOK, "", map[string]any{"items": items})
+}
+
+// putRoute stores a Route as the web UI made it, last before the Default route.
+func (f *fakeRouting) putRoute(name string, body map[string]any) string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	id := f.newID("RT")
+	o := map[string]any{"id": id, "is_default": false, "created_at": "2026-11-29T10:00:00Z"}
+	in := map[string]any{"name": name, "matchers": []any{}, "group_key": fakeGroupKey,
+		"policy": fakePolicy("informational")}
+	for k, v := range body {
+		in[k] = v
+	}
+	applyRouteWrite(o, in, true)
+	f.objects[id], f.version[id] = o, 1
+	o["etag"] = f.etag(id)
+	f.order = append(f.order, id)
+	f.listVersion++
+	return id
+}
+
+// changeOrder moves the Routes in Muster.
+func (f *fakeRouting) changeOrder(ids ...string) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.order = ids
+	f.listVersion++
+}
+
+func routeConfig(name string, extra map[string]any) map[string]any {
+	cfg := map[string]any{"name": name, "matchers": []any{map[string]any{"label": "team", "op": "=",
+		"value": "payments"}}, "profile": "paging"}
+	for k, v := range extra {
+		cfg[k] = v
+	}
+	return cfg
+}
+
+func TestRouteResource_schema(t *testing.T) {
+	h := fakeHarness(t, "muster_route", newFakeRouting(t).fakeMuster)
+	for _, name := range []string{"name", "matchers"} {
+		if a := h.sch.Attributes[name]; a == nil || !a.IsRequired() {
+			t.Errorf("%s is not required", name)
+		}
+	}
+	for _, name := range []string{"description", "minimum_severity", "group_key", "destination_entries",
+		"chain_entries", "deliver_to_teams", "run_team_chains", "own_message_labels", "policy", "profile"} {
+		if a := h.sch.Attributes[name]; a == nil || !a.IsOptional() || !a.IsComputed() {
+			t.Errorf("%s is not optional with a default", name)
+		}
+	}
+	for _, name := range []string{"position", "urgent", "destination_ids", "chains", "destinations", "storm",
+		"storm_active", "open_alert_group_count", "template_error", "is_default", "managed_by", "owning_team"} {
+		if _, ok := h.sch.Attributes[name]; ok {
+			t.Errorf("%s is an attribute", name)
+		}
+	}
+	if !strings.Contains(h.sch.MarkdownDescription, "moveOpenAlertGroups") {
+		t.Error("the documentation does not name moveOpenAlertGroups")
+	}
+	d := fakeHarness(t, "muster_default_route", newFakeRouting(t).fakeMuster)
+	for name, a := range d.sch.Attributes {
+		if name != "id" && name != "etag" && (!a.IsOptional() || !a.IsComputed()) {
+			t.Errorf("%s of the Default route is not optional and computed", name)
+		}
+	}
+	for _, name := range []string{"name", "matchers", "profile", "position"} {
+		if _, ok := d.sch.Attributes[name]; ok {
+			t.Errorf("%s is an attribute of the Default route", name)
+		}
+	}
+}
+
+// TestRouteResource_lifecycle: the create sends the policy and the Group key of the profile under the fields of the
+// configuration, marked managed_by terraform; an update sends the template of the configuration and resets those it
+// leaves out; the delete sends the ETag of the state.
+func TestRouteResource_lifecycle(t *testing.T) {
+	f := newFakeRouting(t)
+	h := fakeHarness(t, "muster_route", f.fakeMuster)
+	state, diags := h.create(routeConfig("Payments", nil))
+	mustOK(t, diags)
+	w := f.lastWrite(http.MethodPost)
+	if w.body["managed_by"] != "terraform" || jsonText(t, w.body["policy"]) != jsonText(t, fakePolicy("paging")) ||
+		jsonText(t, w.body["group_key"]) != jsonText(t, fakeGroupKey) || w.body["owning_team_id"] != nil {
+		t.Fatalf("create %+v", w.body)
+	}
+	id := stringAt(t, state, path.Root("id")).ValueString()
+	if stringAt(t, state, path.Root("profile")).ValueString() != "paging" ||
+		stringAt(t, state, path.Root("etag")).ValueString() != `"1"` || !attribute[types.List](t, state,
+		path.Root("message_labels")).IsNull() || f.order[0] != id {
+		t.Fatalf("state %v", state.Raw)
+	}
+	refreshed, diags := h.read(state)
+	mustOK(t, diags)
+	if !refreshed.Raw.Equal(state.Raw) {
+		t.Fatalf("refreshed %v", refreshed.Raw)
+	}
+
+	full := routeConfig("Payments", map[string]any{"description": "Checkout", "minimum_severity": "critical",
+		"group_key": []any{"alertname", "team"}, "destination_entries": []any{
+			map[string]any{"destination_id": "DS2", "severity_condition": "critical"},
+			map[string]any{"destination_id": "DS1"}},
+		"chain_entries": []any{map[string]any{"chain_id": "EC1"}}, "deliver_to_teams": true,
+		"run_team_chains": false, "owning_team_id": "TM1", "own_message_labels": true,
+		"message_labels": []any{"team", "namespace"},
+		"policy": map[string]any{"reopen_window_seconds": 600, "language": "ru", "snooze_durations_seconds": []any{60},
+			"templates": map[string]any{"root_message": "{{ .AlertGroup.Summary }}"},
+			"reminders": map[string]any{"cap_seconds": 43200}}})
+	h2 := fakeHarness(t, "muster_route", f.fakeMuster)
+	created, diags := h2.create(full)
+	mustOK(t, diags)
+	w = f.lastWrite(http.MethodPost)
+	p := w.body["policy"].(map[string]any)
+	if w.body["description"] != "Checkout" || w.body["minimum_severity"] != "critical" ||
+		jsonText(t, w.body["destination_entries"]) != `[{"destination_id":"DS1","severity_condition":"any"},`+
+			`{"destination_id":"DS2","severity_condition":"critical"}]` ||
+		jsonText(t, w.body["chain_entries"]) != `[{"chain_id":"EC1","severity_condition":"any"}]` ||
+		w.body["deliver_to_teams"] != true || w.body["run_team_chains"] != false || w.body["owning_team_id"] != "TM1" ||
+		jsonText(t, w.body["message_labels"]) != `["team","namespace"]` || p["reopen_window_seconds"] != 600.0 ||
+		p["language"] != "ru" || jsonText(t, p["snooze_durations_seconds"]) != "[60]" ||
+		jsonText(t, p["templates"]) != `{"ack_timeout_notice":null,"line":null,"root_message":"{{ .AlertGroup.Summary }}"}` ||
+		jsonText(t, p["reminders"]) != `{"cap_seconds":43200,"enabled":true,"first_interval_seconds":14400}` ||
+		p["storm_threshold"] != 20.0 {
+		t.Fatalf("create %s", jsonText(t, w.body))
+	}
+	if got := attribute[types.List](t, created, path.Root("message_labels")); len(got.Elements()) != 2 {
+		t.Fatalf("message_labels %s", got)
+	}
+
+	// An update without the template resets it to the built-in one; the profile informational changes only the values
+	// left to it.
+	updated := routeConfig("Payments", map[string]any{"profile": "informational", "policy": map[string]any{
+		"reopen_window_seconds": 600}})
+	createdID := stringAt(t, created, path.Root("id")).ValueString()
+	state, diags = h2.update(created, updated)
+	mustOK(t, diags)
+	w = f.lastWrite(http.MethodPut)
+	p = w.body["policy"].(map[string]any)
+	if w.ifMatch != `"1"` || !strings.HasSuffix(w.path, createdID) || p["reopen_window_seconds"] != 600.0 ||
+		jsonText(t, p["templates"]) != `{"ack_timeout_notice":null,"line":null,"root_message":null}` ||
+		jsonText(t, p["snooze_durations_seconds"]) != "[86400,259200,604800]" || w.body["managed_by"] != "terraform" {
+		t.Fatalf("update %s", jsonText(t, w.body))
+	}
+	if stringAt(t, state, path.Root("profile")).ValueString() != "informational" {
+		t.Fatalf("state %v", state.Raw)
+	}
+
+	mustOK(t, h2.delete(state))
+	if w := f.lastWrite(http.MethodDelete); w.ifMatch != `"2"` || slices.Contains(f.order, createdID) {
+		t.Fatalf("delete %+v, order %v", w, f.order)
+	}
+	gone, diags := h2.read(state)
+	mustOK(t, diags)
+	if !gone.Raw.IsNull() {
+		t.Fatal("a deleted Route stayed in the state")
+	}
+	mustOK(t, h2.delete(state))
+}
+
+// TestRouteResource_modifyPlan: a plan takes the Group key and the policy fields that the configuration leaves out
+// from the profile; one that puts back a policy field changed in Muster plans the etag unknown, and one without a
+// change keeps it.
+func TestRouteResource_modifyPlan(t *testing.T) {
+	f := newFakeRouting(t)
+	h := fakeHarness(t, "muster_route", f.fakeMuster)
+	policyOf := func(plan tfsdk.Plan) string {
+		var v types.Object
+		plan.GetAttribute(t.Context(), path.Root("policy"), &v)
+		return v.String()
+	}
+	plan, err := h.modifyPlan(h.nullState(), routeConfig("Payments", map[string]any{"policy": map[string]any{
+		"storm_threshold": 5, "ack_timeout": map[string]any{"enabled": false}}}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := policyOf(plan)
+	if !strings.Contains(got, `"storm_threshold":5`) || !strings.Contains(got, `"reopen_window_seconds":900`) ||
+		!strings.Contains(got, `"ack_timeout":{"enabled":false,"first_interval_seconds":900}`) {
+		t.Fatalf("policy %s", got)
+	}
+	var key types.List
+	plan.GetAttribute(t.Context(), path.Root("group_key"), &key)
+	if key.String() != `["alertname","severity","cluster"]` {
+		t.Fatalf("group_key %s", key)
+	}
+
+	cfg := routeConfig("Payments", nil)
+	state, diags := h.create(cfg)
+	mustOK(t, diags)
+	plan, err = h.modifyPlan(state, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !plan.Raw.Equal(state.Raw) {
+		t.Fatalf("a plan without changes %v, state %v", plan.Raw, state.Raw)
+	}
+	id := stringAt(t, state, path.Root("id")).ValueString()
+	f.change(id, func(o map[string]any) { o["policy"].(map[string]any)["storm_threshold"] = 99.0 })
+	state, diags = h.read(state)
+	mustOK(t, diags)
+	plan, err = h.modifyPlan(state, cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var etag types.String
+	plan.GetAttribute(t.Context(), path.Root("etag"), &etag)
+	if !strings.Contains(policyOf(plan), `"storm_threshold":20`) || !etag.IsUnknown() {
+		t.Fatalf("plan of the drift: policy %s, etag %s", policyOf(plan), etag)
+	}
+
+	// Without a known profile or a client, the plan is left as it is; the apply takes the profile's values.
+	unknownProfile := routeConfig("Payments", map[string]any{"profile": unknownString})
+	plan, err = h.modifyPlan(h.nullState(), unknownProfile)
+	if err != nil || !strings.Contains(policyOf(plan), "<unknown>") {
+		t.Fatalf("plan %v, %v", policyOf(plan), err)
+	}
+	f.failNext(http.MethodGet, "/route-profiles", http.StatusForbidden, "forbidden", "")
+	if _, err := h.modifyPlan(h.nullState(), cfg); err == nil || !strings.Contains(err.Error(),
+		`Cannot read the profiles of Route "Payments"`) {
+		t.Fatalf("plan error %v", err)
+	}
+}
+
+// TestRouteResource_openAlertGroups: Muster's refusal of a Route with open Alert Groups is an error with its type,
+// the count and moveOpenAlertGroups, and the Route stays.
+func TestRouteResource_openAlertGroups(t *testing.T) {
+	f := newFakeRouting(t)
+	h := fakeHarness(t, "muster_route", f.fakeMuster)
+	state, diags := h.create(routeConfig("Payments", nil))
+	mustOK(t, diags)
+	id := stringAt(t, state, path.Root("id")).ValueString()
+	for count, text := range map[int]string{1: "1 open Alert Group,", 3: "3 open Alert Groups,"} {
+		f.mu.Lock()
+		f.objects[id]["open_alert_group_count"] = count
+		f.mu.Unlock()
+		diags = h.delete(state)
+		hasError(t, diags, `Cannot delete Route "Payments"`)
+		hasError(t, diags, "(route-has-open-alert-groups)")
+		hasError(t, diags, text)
+		hasError(t, diags, "moveOpenAlertGroups (POST /api/v1/routes/"+id+"/move-open-alert-groups")
+	}
+	if _, ok := f.objects[id]; !ok {
+		t.Fatal("the Route was deleted")
+	}
+	// The Default route is refused as Muster gives it.
+	hasError(t, h.delete(h.state(map[string]any{"id": fakeDefaultRoute, "name": "Default"})), "Muster answered 409")
+}
+
+func TestRouteResource_errors(t *testing.T) {
+	f := newFakeRouting(t)
+	h := fakeHarness(t, "muster_route", f.fakeMuster)
+	f.failNext(http.MethodPost, "/routes", http.StatusUnprocessableEntity, "validation_failed",
+		"/policy/templates/root_message")
+	_, diags := h.create(routeConfig("Payments", nil))
+	errorAt(t, diags, path.Root("policy").AtName("templates").AtName("root_message"), "invalid_format")
+	f.failNext(http.MethodGet, "/route-profiles", http.StatusForbidden, "forbidden", "")
+	_, diags = h.create(routeConfig("Payments", nil))
+	hasError(t, diags, `Cannot read the profiles of Route "Payments"`)
+
+	state, diags := h.create(routeConfig("Payments", nil))
+	mustOK(t, diags)
+	f.failNext(http.MethodGet, "/routes/", http.StatusForbidden, "forbidden", "")
+	_, diags = h.read(state)
+	hasError(t, diags, `Cannot read Route "Payments"`)
+	f.change(stringAt(t, state, path.Root("id")).ValueString(), func(o map[string]any) { o["name"] = "by hand" })
+	_, diags = h.update(state, routeConfig("Payments", nil))
+	hasError(t, diags, `Route "Payments" changed in Muster since Terraform last read it`)
+	f.failNext(http.MethodDelete, "/routes/", http.StatusForbidden, "forbidden", "")
+	hasError(t, h.delete(state), "Muster answered 403")
+
+	for _, tc := range []struct {
+		cfg  map[string]any
+		path path.Path
+		text string
+	}{
+		{routeConfig("a", map[string]any{"profile": "urgent"}), path.Root("profile"), `"urgent" is not a Route profile`},
+		{routeConfig("a", map[string]any{"message_labels": []any{"team"}}), path.Root("message_labels"),
+			"only with own_message_labels = true"},
+		{routeConfig("a", map[string]any{"own_message_labels": true}), path.Root("message_labels"),
+			"needs its message_labels"},
+	} {
+		errorAt(t, h.validate(tc.cfg, true), tc.path, tc.text)
+	}
+	mustOK(t, h.validate(routeConfig("a", map[string]any{"own_message_labels": true,
+		"message_labels": []any{"team"}}), true))
+	mustOK(t, h.validate(routeConfig("a", map[string]any{"own_message_labels": unknownBool}), true))
+}
+
+var unknownBool = tftypes.NewValue(tftypes.Bool, tftypes.UnknownValue)
+
+// TestRouteResource_import: imported by its public_id, a Route reads as created, with the profile whose values it
+// shares most; informational on a tie.
+func TestRouteResource_import(t *testing.T) {
+	f := newFakeRouting(t)
+	h := fakeHarness(t, "muster_route", f.fakeMuster)
+	for _, profile := range []string{"paging", "informational"} {
+		created, diags := h.create(routeConfig("Payments "+profile, map[string]any{"profile": profile,
+			"policy": map[string]any{"storm_threshold": 7}}))
+		mustOK(t, diags)
+		imported, diags := h.importAndRead(stringAt(t, created, path.Root("id")).ValueString())
+		mustOK(t, diags)
+		if !imported.Raw.Equal(created.Raw) {
+			t.Fatalf("imported %v, created %v", imported.Raw, created.Raw)
+		}
+	}
+	// A Route with informational's Snooze durations and paging's Ack timeout and Reminders is paging's; one whose
+	// Reminders are neither's is a tie, informational.
+	policy := fakePolicy("paging")
+	policy["snooze_durations_seconds"] = []any{86400.0, 259200.0, 604800.0}
+	most := f.putRoute("most", map[string]any{"policy": policy})
+	imported, diags := h.importAndRead(most)
+	mustOK(t, diags)
+	if got := stringAt(t, imported, path.Root("profile")).ValueString(); got != "paging" {
+		t.Fatalf("profile %s of a Route with most of paging's values", got)
+	}
+	policy["reminders"].(map[string]any)["cap_seconds"] = 3600.0
+	other := f.putRoute("other", map[string]any{"policy": policy})
+	imported, diags = h.importAndRead(other)
+	mustOK(t, diags)
+	if got := stringAt(t, imported, path.Root("profile")).ValueString(); got != "informational" {
+		t.Fatalf("profile %s of a Route that shares as much with both", got)
+	}
+	f.failNext(http.MethodGet, "/route-profiles", http.StatusForbidden, "forbidden", "")
+	_, diags = h.importAndRead(other)
+	hasError(t, diags, "Muster answered 403")
+	imported, diags = h.importAndRead("RT00000000NONE")
+	mustOK(t, diags)
+	if !imported.Raw.IsNull() {
+		t.Fatalf("imported %v", imported.Raw)
+	}
+}
+
+// The acceptance tests, against muster dev and its fake servers.
+
+const routeResource = "muster_route.this"
+
+// routeTargets are a Team, a Mattermost Destination of the demo Connection and an Escalation chain owned by the
+// Team, which a Route names.
+func routeTargets(slug string) string {
+	return acctest.ProviderConfig + teamHCL("tf-acc "+slug, slug, "") + fmt.Sprintf(`
+data "muster_connection" "mm" {
+  name = "Example Mattermost"
+}
+
+resource "muster_mattermost_destination" "this" {
+  name          = %q
+  connection_id = data.muster_connection.mm.id
+  team_id       = %q
+  channel_id    = %q
+}
+
+resource "muster_escalation_chain" "this" {
+  name           = %q
+  owning_team_id = muster_team.this.id
+  steps          = [{ kind = "page_team" }]
+}
+`, slug, fakeMattermostTeam, fakeMattermostChannel, "tf-acc "+slug)
+}
+
+// routeHCL is muster_route "this" with the name, the Matchers of the label tf_acc on slug and severity, and the
+// attributes of body.
+func routeHCL(name, slug, body string) string {
+	return fmt.Sprintf(`
+resource "muster_route" "this" {
+  name = %q
+  matchers = [
+    { label = "tf_acc", op = "=", value = %q },
+    { label = "severity", op = "=~", value = "critical|warning" },
+  ]
+%s
+}
+`, name, slug, body)
+}
+
+// fullRoute is every attribute of AC-14 but the policy fields that it leaves to the profile paging.
+const fullRoute = `
+  description         = "Checkout"
+  minimum_severity    = "critical"
+  group_key           = ["alertname", "tf_acc"]
+  destination_entries = [{ destination_id = muster_mattermost_destination.this.id, severity_condition = "critical" }]
+  chain_entries       = [{ chain_id = muster_escalation_chain.this.id }]
+  deliver_to_teams    = true
+  owning_team_id      = muster_team.this.id
+  own_message_labels  = true
+  message_labels      = ["tf_acc", "namespace"]
+  profile             = "paging"
+  policy = {
+    reopen_window_seconds = 600
+    templates = {
+      root_message = "{{ .AlertGroup.Summary }}"
+    }
+    reminders = { cap_seconds = 43200 }
+  }
+`
+
+func readRoute(t *testing.T, c *client.Client, id string) (map[string]any, string) {
+	t.Helper()
+	resp, err := c.GetRouteWithResponse(cleanupContext(), id)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResponse(t, resp.HTTPResponse, resp.Body)
+	var out map[string]any
+	if err := json.Unmarshal(resp.Body, &out); err != nil {
+		t.Fatal(err)
+	}
+	return out, client.ETag(resp.HTTPResponse)
+}
+
+func checkRoute(t *testing.T, c *client.Client, id *string, check func(route map[string]any) error) helperresource.TestCheckFunc {
+	return func(*terraform.State) error {
+		route, _ := readRoute(t, c, *id)
+		return check(route)
+	}
+}
+
+// changeRoute changes a Route behind Terraform's back: change edits the request body that writes the read back.
+func changeRoute(t *testing.T, c *client.Client, id string, change func(in map[string]any)) {
+	t.Helper()
+	read, etag := readRoute(t, c, id)
+	in := map[string]any{}
+	for _, k := range []string{"name", "description", "matchers", "minimum_severity", "group_key",
+		"destination_entries", "chain_entries", "deliver_to_teams", "run_team_chains", "owning_team_id",
+		"own_message_labels", "policy"} {
+		in[k] = read[k]
+	}
+	if read["own_message_labels"] == true {
+		in["message_labels"] = read["message_labels"]
+	}
+	change(in)
+	raw, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := c.UpdateRouteWithBodyWithResponse(cleanupContext(), id, &gen.UpdateRouteParams{IfMatch: etag},
+		"application/json", bytes.NewReader(raw))
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResponse(t, resp.HTTPResponse, resp.Body)
+}
+
+// routeProfiles are the profiles of muster dev by id.
+func routeProfiles(t *testing.T, c *client.Client) map[string]map[string]any {
+	t.Helper()
+	resp, err := c.ListRouteProfilesWithResponse(cleanupContext())
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResponse(t, resp.HTTPResponse, resp.Body)
+	var page struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.Unmarshal(resp.Body, &page); err != nil {
+		t.Fatal(err)
+	}
+	out := map[string]map[string]any{}
+	for _, p := range page.Items {
+		out[p["id"].(string)] = p
+	}
+	return out
+}
+
+func routeGone(c *client.Client, id *string) helperresource.TestCheckFunc {
+	return func(*terraform.State) error {
+		if *id == "" {
+			return nil
+		}
+		resp, err := c.GetRouteWithResponse(cleanupContext(), *id)
+		if err != nil {
+			return err
+		}
+		if resp.StatusCode() != http.StatusNotFound {
+			return fmt.Errorf("Route %s answers %d after the destroy", *id, resp.StatusCode())
+		}
+		return nil
+	}
+}
+
+// deleteRouteLater deletes the Route id when the test ends, for a test that stops before its destroy.
+func deleteRouteLater(t *testing.T, c *client.Client, id *string) {
+	t.Cleanup(func() {
+		if *id != "" {
+			_, _ = c.DeleteRouteWithResponse(cleanupContext(), *id, &gen.DeleteRouteParams{})
+		}
+	})
+}
+
+func jsonValue(v any) string {
+	raw, _ := json.Marshal(v)
+	return string(raw)
+}
+
+// TestAccRoute_basic: a Route with Matchers, the Minimum severity critical, a Group key, a Destination entry, a chain
+// entry, deliver_to_teams, an owning Team, labels in the message of its own and a root_message template applies
+// after the Destination and the chain it names, marked managed_by terraform; the policy fields it leaves out take the
+// values of its profile paging; the next plan shows no change; urgent, destination_ids, position and the computed
+// state are not attributes; a change of the profile changes only the values left to it, and the defaults return
+// with the profile informational (C-33.FR-5, FR-7, FR-13, AC-14).
+func TestAccRoute_basic(t *testing.T) {
+	c := accTest(t)
+	slug := "tf-acc-" + randomString(8)
+	var team, destination, chain, id string
+	deleteTeamLater(t, c, &team)
+	deleteRouteLater(t, c, &id)
+	profiles := routeProfiles(t, c)
+	paging, informational := profiles["paging"]["policy"].(map[string]any), profiles["informational"]["policy"].(map[string]any)
+	targets := routeTargets(slug)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             helperresource.ComposeTestCheckFunc(routeGone(c, &id), teamGone(c, &team)),
+		Steps: []helperresource.TestStep{
+			{
+				Config: targets + routeHCL("tf-acc "+slug, slug, fullRoute),
+				Check: helperresource.ComposeTestCheckFunc(captureID(teamResource, &team),
+					captureID("muster_mattermost_destination.this", &destination),
+					captureID("muster_escalation_chain.this", &chain), captureID(routeResource, &id),
+					checkRoute(t, c, &id, func(r map[string]any) error {
+						p := r["policy"].(map[string]any)
+						entries := jsonValue(r["destination_entries"]) + jsonValue(r["chain_entries"])
+						wantEntries := fmt.Sprintf(`[{"destination_id":%q,"severity_condition":"critical"}]`+
+							`[{"chain_id":%q,"severity_condition":"any"}]`, destination, chain)
+						switch {
+						case r["managed_by"] != "terraform" || r["minimum_severity"] != "critical" ||
+							r["description"] != "Checkout" || r["deliver_to_teams"] != true ||
+							r["run_team_chains"] != true || r["owning_team_id"] != team ||
+							r["own_message_labels"] != true || jsonValue(r["message_labels"]) != `["tf_acc","namespace"]` ||
+							jsonValue(r["group_key"]) != `["alertname","tf_acc"]` || len(r["matchers"].([]any)) != 2:
+							return fmt.Errorf("Route %v", r)
+						case entries != wantEntries:
+							return fmt.Errorf("entries %s, want %s", entries, wantEntries)
+						case p["reopen_window_seconds"] != 600.0 ||
+							jsonValue(p["templates"]) != `{"ack_timeout_notice":null,"line":null,`+
+								`"root_message":"{{ .AlertGroup.Summary }}"}` ||
+							jsonValue(p["reminders"]) != `{"cap_seconds":43200,"enabled":true,"first_interval_seconds":14400}`:
+							return fmt.Errorf("configured policy %v", p)
+						}
+						for _, k := range []string{"grace_period_seconds", "urgent_rise_removes_ack",
+							"snooze_durations_seconds", "thread_batching_window_seconds", "storm_threshold", "language",
+							"ack_timeout", "auto_unacknowledge"} {
+							if jsonValue(p[k]) != jsonValue(paging[k]) {
+								return fmt.Errorf("policy %s is %v, the profile paging's %v", k, p[k], paging[k])
+							}
+						}
+						return nil
+					}),
+					helperresource.TestCheckResourceAttr(routeResource, "profile", "paging"),
+					helperresource.TestCheckResourceAttr(routeResource, "policy.ack_timeout.enabled", "true"),
+					noAttributes(routeResource, "urgent", "destination_ids", "position", "is_default", "chains",
+						"destinations", "storm", "storm_active", "open_alert_group_count", "template_error",
+						"owning_team", "managed_by", "created_at")),
+			},
+			{
+				Config: targets + routeHCL("tf-acc "+slug, slug, fullRoute),
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectEmptyPlan(),
+				}},
+			},
+			{
+				// The profile informational: only the values left to the profile change.
+				Config: targets + routeHCL("tf-acc "+slug, slug, strings.Replace(fullRoute, `"paging"`,
+					`"informational"`, 1)),
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(routeResource, plancheck.ResourceActionUpdate),
+					onlyChanges{address: routeResource, attributes: []string{"profile", "policy"}},
+				}},
+				Check: checkRoute(t, c, &id, func(r map[string]any) error {
+					p := r["policy"].(map[string]any)
+					if jsonValue(p["snooze_durations_seconds"]) != jsonValue(informational["snooze_durations_seconds"]) ||
+						jsonValue(p["ack_timeout"]) != jsonValue(informational["ack_timeout"]) ||
+						jsonValue(p["reminders"]) != `{"cap_seconds":43200,"enabled":false,"first_interval_seconds":14400}` ||
+						p["reopen_window_seconds"] != 600.0 || r["minimum_severity"] != "critical" {
+						return fmt.Errorf("policy %v with the profile informational", p)
+					}
+					return nil
+				}),
+			},
+			{
+				// Left out, every attribute returns to its default, and the Group key and the policy to the default
+				// profile's.
+				Config: targets + routeHCL("tf-acc "+slug, slug, ""),
+				Check: checkRoute(t, c, &id, func(r map[string]any) error {
+					if r["description"] != "" || r["minimum_severity"] != "none" || r["deliver_to_teams"] != false ||
+						r["owning_team_id"] != nil || r["own_message_labels"] != false ||
+						jsonValue(r["destination_entries"]) != "[]" || jsonValue(r["chain_entries"]) != "[]" ||
+						jsonValue(r["group_key"]) != jsonValue(profiles["informational"]["group_key"]) ||
+						jsonValue(r["policy"]) != jsonValue(informational) {
+						return fmt.Errorf("Route %v returned to the defaults", r)
+					}
+					return nil
+				}),
+			},
+		},
+	})
+}
+
+// TestAccRoute_drift: a Route renamed through the API, a Matcher added to it and a policy field that its profile
+// gives changed through the API show in the next plan, and the apply undoes them (C-33.FR-7, FR-8, AC-5).
+func TestAccRoute_drift(t *testing.T) {
+	c := accTest(t)
+	slug := "tf-acc-" + randomString(8)
+	var id string
+	deleteRouteLater(t, c, &id)
+	config := acctest.ProviderConfig + routeHCL("tf-acc "+slug, slug, `  profile = "paging"`)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             routeGone(c, &id),
+		Steps: []helperresource.TestStep{
+			{Config: config, Check: captureID(routeResource, &id)},
+			{
+				PreConfig: func() {
+					changeRoute(t, c, id, func(in map[string]any) {
+						in["name"] = "renamed by hand " + slug
+						in["matchers"] = append(in["matchers"].([]any),
+							map[string]any{"label": "namespace", "op": "=", "value": "by-hand"})
+						in["policy"].(map[string]any)["storm_threshold"] = 99
+					})
+				},
+				Config: config,
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectResourceAction(routeResource, plancheck.ResourceActionUpdate),
+					onlyChanges{address: routeResource, attributes: []string{"name", "matchers", "policy"}},
+				}},
+				Check: checkRoute(t, c, &id, func(r map[string]any) error {
+					if r["name"] != "tf-acc "+slug || len(r["matchers"].([]any)) != 2 ||
+						r["policy"].(map[string]any)["storm_threshold"] != 20.0 {
+						return fmt.Errorf("Route %v after the apply", r)
+					}
+					return nil
+				}),
+			},
+		},
+	})
+}
+
+// alertWebhook is an Alertmanager webhook of one firing Alert with the labels.
+func alertWebhook(labels map[string]string) []byte {
+	alert := map[string]any{"status": "firing", "labels": labels, "annotations": map[string]string{},
+		"startsAt": time.Now().UTC().Format(time.RFC3339), "endsAt": "0001-01-01T00:00:00Z",
+		"generatorURL": "http://prometheus.example.org", "fingerprint": randomString(16)}
+	raw, _ := json.Marshal(map[string]any{"version": "4", "groupKey": "{}:{tf_acc=\"" + labels["tf_acc"] + "\"}",
+		"truncatedAlerts": 0, "status": "firing", "receiver": "muster", "groupLabels": map[string]string{},
+		"commonLabels": labels, "commonAnnotations": map[string]string{}, "externalURL": "http://alertmanager",
+		"alerts": []any{alert}})
+	return raw
+}
+
+// openAlertGroup ingests a firing Alert that the Route id takes, with the token of an Integration, and waits until
+// the Route counts it as an open Alert Group: ingestion is asynchronous.
+func openAlertGroup(t *testing.T, c *client.Client, id, url, token string, labels map[string]string) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodPost, url, bytes.NewReader(alertWebhook(labels)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = resp.Body.Close()
+	if resp.StatusCode != http.StatusAccepted {
+		t.Fatalf("ingestion answered %d", resp.StatusCode)
+	}
+	for range 100 {
+		if route, _ := readRoute(t, c, id); route["open_alert_group_count"] != 0.0 {
+			return
+		}
+		time.Sleep(100 * time.Millisecond)
+	}
+	t.Fatalf("the Route %s has no open Alert Group 10 s after the ingestion", id)
+}
+
+// resolveAlertGroups resolves the open Alert Groups of the Route id through the API.
+func resolveAlertGroups(t *testing.T, c *client.Client, id string) {
+	resp, err := c.ListAlertGroupsWithResponse(cleanupContext(), &gen.ListAlertGroupsParams{Route: &[]string{id}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkResponse(t, resp.HTTPResponse, resp.Body)
+	for _, g := range resp.JSON200.Items {
+		answer, err := c.ResolveAlertGroupWithResponse(cleanupContext(), g.Id, gen.ResolveRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkResponse(t, answer.HTTPResponse, answer.Body)
+	}
+}
+
+// TestAccRoute_openAlertGroups: destroying a Route that has an open Alert Group fails with Muster's
+// route-has-open-alert-groups and its count, and the Route stays in the state; once the Alert Group is resolved,
+// the destroy deletes it (C-33.FR-17).
+func TestAccRoute_openAlertGroups(t *testing.T) {
+	c := accTest(t)
+	slug := "tf-acc-" + randomString(8)
+	var id, value, url string
+	deleteRouteLater(t, c, &id)
+	t.Cleanup(func() {
+		if id != "" {
+			resolveAlertGroups(t, c, id)
+		}
+	})
+	integration := tokenConfig("tf-acc-"+slug, "route", "")
+	route := routeHCL("tf-acc "+slug, slug, `  profile = "paging"`)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             routeGone(c, &id),
+		Steps: []helperresource.TestStep{
+			{
+				Config: integration + route,
+				Check: helperresource.ComposeTestCheckFunc(captureID(routeResource, &id),
+					captureToken(&value, &url)),
+			},
+			{
+				PreConfig: func() {
+					openAlertGroup(t, c, id, url, value, map[string]string{"alertname": "TfAccRoute",
+						"tf_acc": slug, "severity": "critical"})
+				},
+				Config: integration,
+				ExpectError: regexp.MustCompile(`(?s)Cannot delete Route.*route-has-open-alert-groups.*` +
+					`1 open Alert\s+Group.*moveOpenAlertGroups`),
+			},
+			{
+				Config: integration + route,
+				ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+					plancheck.ExpectEmptyPlan(),
+				}},
+				Check: helperresource.TestCheckResourceAttrPtr(routeResource, "id", &id),
+			},
+			{
+				PreConfig: func() { resolveAlertGroups(t, c, id) },
+				Config:    integration,
+				Check: func(*terraform.State) error {
+					return routeGone(c, &id)(nil)
+				},
+			},
+		},
+	})
+}
+
+// TestAccRoute_import: imported by its public_id, a Route plans without changes, the profile taken from its values
+// (C-33.FR-9, AC-7).
+func TestAccRoute_import(t *testing.T) {
+	c := accTest(t)
+	slug := "tf-acc-" + randomString(8)
+	var team, id string
+	deleteTeamLater(t, c, &team)
+	deleteRouteLater(t, c, &id)
+	config := routeTargets(slug) + routeHCL("tf-acc "+slug, slug, fullRoute)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy:             routeGone(c, &id),
+		Steps: []helperresource.TestStep{
+			{Config: config, Check: helperresource.ComposeTestCheckFunc(captureID(teamResource, &team),
+				captureID(routeResource, &id))},
+			{Config: config, ResourceName: routeResource, ImportState: true,
+				ImportStateKind: helperresource.ImportBlockWithID},
+			{Config: config, ResourceName: routeResource, ImportState: true, ImportStateVerify: true},
+		},
+	})
+}
