@@ -149,7 +149,8 @@ func ruleActionAttributes() map[string]schema.Attribute {
 		"gateway_id": schema.StringAttribute{
 			Optional: true, Computed: true,
 			MarkdownDescription: "With `call`, the `public_id` of the Notification gateway's Connection; needed when " +
-				"more than one exists. Left out, Muster takes the only one, which is read into the state.",
+				"more than one exists. Left out, Muster takes the only one, which is read into the state and kept; set " +
+				"it again after replacing that gateway's Connection.",
 			PlanModifiers: []planmodifier.String{callGateway{}},
 		},
 		"wait_seconds": schema.Int64Attribute{Optional: true, MarkdownDescription: "With `wait`, the wait in " +

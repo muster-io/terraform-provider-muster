@@ -106,7 +106,7 @@ Required:
 
 Optional:
 
-- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists. Left out, Muster takes the only one, which is read into the state.
+- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists. Left out, Muster takes the only one, which is read into the state and kept; set it again after replacing that gateway's Connection.
 - `wait_seconds` (Number) With `wait`, the wait in seconds, a whole number of minutes.
 
 
@@ -119,7 +119,7 @@ Required:
 
 Optional:
 
-- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists. Left out, Muster takes the only one, which is read into the state.
+- `gateway_id` (String) With `call`, the `public_id` of the Notification gateway's Connection; needed when more than one exists. Left out, Muster takes the only one, which is read into the state and kept; set it again after replacing that gateway's Connection.
 - `wait_seconds` (Number) With `wait`, the wait in seconds, a whole number of minutes.
 
 
