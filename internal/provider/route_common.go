@@ -112,11 +112,9 @@ var (
 	}}
 )
 
-// The Route profiles of listRouteProfiles, which only the provider knows a Route by.
-const (
-	profilePaging        = string(gen.Paging)
-	profileInformational = string(gen.Informational)
-)
+// profileInformational is the default of the Route profiles of listRouteProfiles, which only the provider knows a
+// Route by.
+const profileInformational = string(gen.Informational)
 
 const profileNote = " Left out, the value of the `profile`."
 
@@ -124,7 +122,7 @@ const profileNote = " Left out, the value of the `profile`."
 // value when the configuration leaves it out, as on an object that exists once (muster_default_route); otherwise
 // each takes the default it states, and the Group key and the policy those of the profile (muster_route).
 func routeAttributes(kept bool) map[string]schema.Attribute {
-	str := func(description, defaultValue, defaultText string) schema.Attribute {
+	str := func(description, defaultValue, defaultText string) schema.StringAttribute {
 		if kept {
 			return keptString(description)
 		}
@@ -143,10 +141,10 @@ func routeAttributes(kept bool) map[string]schema.Attribute {
 			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				idAttribute: schema.StringAttribute{Required: true, MarkdownDescription: fmt.Sprintf("The "+
 					"`public_id` of the %s.", noun)},
-				"severity_condition": schema.StringAttribute{Optional: true, Computed: true,
+				"severity_condition": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 					Default: stringdefault.StaticString(conditionAny),
 					MarkdownDescription: "The Severity levels of the Alert Groups it applies to: `any`, only " +
-						"`critical`, or `below_critical`. Defaults to `any`."},
+						"`critical`, or `below_critical`. Defaults to `any`."}, gen.SeverityConditionValues()),
 			}}}
 		description += " A set: Muster keeps them in the order of their ids."
 		if kept {
@@ -186,9 +184,9 @@ func routeAttributes(kept bool) map[string]schema.Attribute {
 			PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
 		"etag":        ETagAttribute(),
 		"description": str("The description.", "", "empty"),
-		"minimum_severity": str("The Minimum severity: the lowest Severity level the Route gives its Alert "+
-			"Groups, `none`, `warning` or `critical`. A change applies at once to the Route's open Alert Groups.",
-			string(gen.MinimumSeverityNone), "`none`"),
+		"minimum_severity": OneOf(str("The Minimum severity: the lowest Severity level the Route gives its "+
+			"Alert Groups, `none`, `warning` or `critical`. A change applies at once to the Route's open Alert "+
+			"Groups.", string(gen.MinimumSeverityNone), "`none`"), gen.MinimumSeverityValues()),
 		"group_key": groupKey,
 		"destination_entries": entries("The Route's Destinations, each once with its Severity condition, checked "+
 			"against the Severity level of each Alert Group of the Route.", "destination_id", "Destination",
@@ -225,7 +223,7 @@ func routePolicyAttributes(kept bool) map[string]schema.Attribute {
 		}
 		return schema.BoolAttribute{Optional: true, Computed: true, MarkdownDescription: description + note}
 	}
-	str := func(description string) schema.Attribute {
+	str := func(description string) schema.StringAttribute {
 		if kept {
 			return keptString(description)
 		}
@@ -263,7 +261,7 @@ func routePolicyAttributes(kept bool) map[string]schema.Attribute {
 		"thread_batching_window_seconds": integer("The Thread batching window: how long Muster collects new " +
 			"thread messages of an Alert Group before sending them as one."),
 		"storm_threshold": integer("New Alert Groups per minute above which a Storm starts."),
-		"language":        str("The language of the Route's messages, `en` or `ru`."),
+		"language":        OneOf(str("The language of the Route's messages, `en` or `ru`."), gen.LanguageValues()),
 		"templates": object("The message templates, Go templates in Muster's sandbox, dry-run by Muster against "+
 			"recent Stored Snapshots; one that fails is refused with its line and column.", map[string]schema.Attribute{
 			"root_message": template("The body of the Root message, from the environment and start time to the " +

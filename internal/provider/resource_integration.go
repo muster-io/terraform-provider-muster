@@ -83,9 +83,10 @@ var integrationSchema = schema.Schema{
 			"the Organization."},
 		"description": schema.StringAttribute{Optional: true, Computed: true, Default: stringdefault.StaticString(""),
 			MarkdownDescription: "The description. Defaults to empty."},
-		"connection_mode": schema.StringAttribute{Optional: true, Computed: true,
+		"connection_mode": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 			Default:             stringdefault.StaticString(string(gen.IntegrationInputConnectionModeWebhookOnly)),
 			MarkdownDescription: "The Connection mode; the only one is `webhook_only`, the default."},
+			gen.IntegrationInputConnectionModeValues()),
 		"static_labels": schema.MapAttribute{Optional: true, Computed: true, ElementType: types.StringType,
 			Default: mapdefault.StaticValue(types.MapValueMust(types.StringType, map[string]attr.Value{})),
 			MarkdownDescription: "Labels that Muster adds to every Alert of the Integration; an Alert's own value " +

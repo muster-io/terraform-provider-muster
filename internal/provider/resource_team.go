@@ -118,8 +118,8 @@ var teamSchema = schema.Schema{
 				"days of the week, a start and an end on the 24-hour clock, which never span midnight, and an IANA " +
 				"time zone.",
 			Attributes: map[string]schema.Attribute{
-				"days": schema.SetAttribute{Required: true, ElementType: types.StringType,
-					MarkdownDescription: "The days, from `monday` to `sunday`."},
+				"days": OneOf(schema.SetAttribute{Required: true, ElementType: types.StringType,
+					MarkdownDescription: "The days, from `monday` to `sunday`."}, gen.WeekdayValues()),
 				"start": schema.StringAttribute{Required: true, MarkdownDescription: "The start, such as `09:00`."},
 				"end": schema.StringAttribute{Required: true, MarkdownDescription: "The end, later than the start, " +
 					"such as `18:00`."},
@@ -134,7 +134,8 @@ var teamSchema = schema.Schema{
 				"Defaults to none.",
 			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				"label": schema.StringAttribute{Required: true, MarkdownDescription: "The label's name."},
-				"op":    schema.StringAttribute{Required: true, MarkdownDescription: "`=`, `!=`, `=~` or `!~`."},
+				"op": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`=`, `!=`, `=~` or `!~`."},
+					gen.MatcherOpValues()),
 				"value": schema.StringAttribute{Required: true, MarkdownDescription: "A value, or an RE2 " +
 					"expression for `=~` and `!~`."},
 			}},

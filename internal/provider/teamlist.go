@@ -100,10 +100,10 @@ func (l teamList) schema() schema.Schema {
 				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 					l.IDAttribute: schema.StringAttribute{Required: true, MarkdownDescription: fmt.Sprintf("The "+
 						"`public_id` of the %s.", l.Noun)},
-					"severity_condition": schema.StringAttribute{Optional: true, Computed: true,
+					"severity_condition": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 						Default: stringdefault.StaticString(conditionAny),
 						MarkdownDescription: "The Severity levels of the Alert Groups it applies to: `any`, only " +
-							"`critical`, or `below_critical`. Defaults to `any`."},
+							"`critical`, or `below_critical`. Defaults to `any`."}, gen.SeverityConditionValues()),
 				}},
 			},
 			"etag": schema.StringAttribute{Computed: true, MarkdownDescription: "The Team's ETag from Muster's last " +

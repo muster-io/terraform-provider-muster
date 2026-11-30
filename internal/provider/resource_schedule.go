@@ -109,10 +109,11 @@ var scheduleSchema = schema.Schema{
 			"on the main Schedule: set `true` on another one. Left out, Muster's: the first Schedule of a Team is " +
 			"main, and stays main until another one is made main.",
 			PlanModifiers: []planmodifier.Bool{boolplanmodifier.UseStateForUnknown()}},
-		"gap_alert": schema.StringAttribute{Optional: true, Computed: true,
+		"gap_alert": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(string(gen.ByDefault)),
 			MarkdownDescription: "Whether the Schedule reports its gaps as the Internal alert `MusterScheduleGap`: " +
 				"`by_default`, while it is its Team's main Schedule, `on` or `off`. Defaults to `by_default`."},
+			gen.ScheduleGapAlertValues()),
 		"rotation_layers": schema.ListNestedAttribute{
 			Optional: true, Computed: true,
 			MarkdownDescription: "The Rotation layers, from the lowest to the highest; a higher one overrides those " +
@@ -125,14 +126,16 @@ var scheduleSchema = schema.Schema{
 				"name": schema.StringAttribute{Required: true, MarkdownDescription: "The layer's name."},
 				"user_ids": schema.ListAttribute{Required: true, ElementType: types.StringType,
 					MarkdownDescription: "The `public_id`s of the people who take Shifts in turn, the first first."},
-				"shift_length": schema.StringAttribute{Required: true, MarkdownDescription: "How long a Shift " +
-					"lasts: a `day`, a `week` handed over on `handover_day`, or `hours`, `shift_seconds` long."},
+				"shift_length": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "How long a " +
+					"Shift lasts: a `day`, a `week` handed over on `handover_day`, or `hours`, `shift_seconds` long."},
+					gen.ShiftLengthValues()),
 				"shift_seconds": schema.Int64Attribute{Optional: true, MarkdownDescription: "With `hours`, the " +
 					"length of a Shift in seconds, whole hours, such as `43200`; Muster refuses it with the others."},
 				"handover_time": schema.StringAttribute{Required: true, MarkdownDescription: "The wall-clock time " +
 					"of the handovers, such as `10:00`."},
-				"handover_day": schema.StringAttribute{Optional: true, MarkdownDescription: "With `week`, the day " +
-					"of the handover, such as `monday`; Muster refuses it with the others."},
+				"handover_day": OneOf(schema.StringAttribute{Optional: true, MarkdownDescription: "With `week`, " +
+					"the day of the handover, such as `monday`; Muster refuses it with the others."},
+					gen.WeekdayValues()),
 				"start_date": schema.StringAttribute{Required: true, MarkdownDescription: "The day the first Shift " +
 					"starts, at `handover_time`, with the first person, such as `2026-11-23`."},
 				"limits": schema.SingleNestedAttribute{
@@ -140,8 +143,8 @@ var scheduleSchema = schema.Schema{
 					MarkdownDescription: "The days of the week, and optionally a time of day, to which the Shifts " +
 						"are cut. Left out, none.",
 					Attributes: map[string]schema.Attribute{
-						"days": schema.SetAttribute{Required: true, ElementType: types.StringType,
-							MarkdownDescription: "The days, from `monday` to `sunday`."},
+						"days": OneOf(schema.SetAttribute{Required: true, ElementType: types.StringType,
+							MarkdownDescription: "The days, from `monday` to `sunday`."}, gen.WeekdayValues()),
 						"start": schema.StringAttribute{Optional: true, MarkdownDescription: "With `end`, the " +
 							"start of the time of day, such as `11:00`."},
 						"end": schema.StringAttribute{Optional: true, MarkdownDescription: "With `start`, the end, " +

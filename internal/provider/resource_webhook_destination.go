@@ -119,8 +119,8 @@ var webhookDestinationSchema = destinationSchema(webhookDestinationKind, "An out
 	"none. The Signing secret that Muster generates on create is `signing_secret`; its rotation is not part of "+
 	"the resource: rotate it in the web UI or with `generateSigningSecret` and `retirePreviousSigningSecret`.",
 	map[string]schema.Attribute{
-		"mode": schema.StringAttribute{Required: true, MarkdownDescription: "`events`, the events as JSON to " +
-			"`events.url`; `template`, the requests of `template`; or `both`."},
+		"mode": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`events`, the events as JSON " +
+			"to `events.url`; `template`, the requests of `template`; or `both`."}, gen.WebhookDestinationInputModeValues()),
 		"events": schema.SingleNestedAttribute{
 			Optional: true,
 			MarkdownDescription: "The request of the mode `events`, which `events` and `both` need. Muster drops it " +
@@ -194,8 +194,8 @@ func requestTemplateAttribute(required bool, description string) schema.SingleNe
 	return schema.SingleNestedAttribute{
 		Required: required, Optional: !required, MarkdownDescription: description,
 		Attributes: map[string]schema.Attribute{
-			"method": schema.StringAttribute{Required: true, MarkdownDescription: "The HTTP method: `GET`, " +
-				"`POST`, `PUT`, `PATCH` or `DELETE`."},
+			"method": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "The HTTP method: `GET`, " +
+				"`POST`, `PUT`, `PATCH` or `DELETE`."}, gen.RequestTemplateMethodValues()),
 			"url":     schema.StringAttribute{Required: true, MarkdownDescription: "The URL, a Go template."},
 			"headers": headersAttribute(),
 			"body": schema.StringAttribute{Optional: true, MarkdownDescription: "The body, a Go template. Left " +

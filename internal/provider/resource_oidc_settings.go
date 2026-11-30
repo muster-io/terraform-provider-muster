@@ -87,7 +87,7 @@ func proxyAttribute(description string) schema.SingleNestedAttribute {
 		"enabled": schema.BoolAttribute{Optional: true, Computed: true,
 			MarkdownDescription: "Whether the requests go through the proxy." + keptNote,
 			PlanModifiers:       []planmodifier.Bool{priorInObject{}}},
-		"type":     kept("The proxy's type: `http`, `https` or `socks5`."),
+		"type":     OneOf(kept("The proxy's type: `http`, `https` or `socks5`."), gen.ProxyTypeValues()),
 		"address":  kept("The proxy's `host:port`, which the Outbound address policy checks."),
 		"username": kept("The proxy's username."),
 	}
@@ -161,11 +161,11 @@ var oidcSettingsSchema = withSecret(schema.Schema{
 				"its exact name, from the ID token and then from userinfo. Left out, `groups_claim`."},
 			"group": schema.StringAttribute{Required: true, MarkdownDescription: "A value of the claim, matched " +
 				"exactly, or a subtree `a/b/*`, which matches `a/b` and every group below it."},
-			"role": schema.StringAttribute{Required: true, MarkdownDescription: "The Role the entry maps to: " +
-				"`admin`, `responder` or `viewer`."},
+			"role": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "The Role the entry maps " +
+				"to: `admin`, `responder` or `viewer`."}, gen.RoleNameValues()),
 		}),
-		"unmatched_role": keptString("The Role of a person whom no entry matches: `none`, which refuses the " +
-			"sign-in, `viewer` or `responder`."),
+		"unmatched_role": OneOf(keptString("The Role of a person whom no entry matches: `none`, which refuses "+
+			"the sign-in, `viewer` or `responder`."), gen.OidcUnmatchedRoleValues()),
 		"sync_role": keptBool("Whether the identity provider decides the Role at every sign-in; when false, the " +
 			"Role mapping applies only when the user is created."),
 		"skip_totp_with_idp_mfa": keptBool("Whether a sign-in with multi-factor authentication at the identity " +

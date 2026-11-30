@@ -143,9 +143,9 @@ func (callGateway) PlanModifyString(ctx context.Context, req planmodifier.String
 
 func ruleActionAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
-		"kind": schema.StringAttribute{Required: true, MarkdownDescription: "`mention`, a Mention in the Thread; " +
-			"`call`, a call through a Notification gateway; `wait`, a wait before the next action. Actions without " +
-			"a wait between them happen at the same moment."},
+		"kind": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`mention`, a Mention in the " +
+			"Thread; `call`, a call through a Notification gateway; `wait`, a wait before the next action. Actions " +
+			"without a wait between them happen at the same moment."}, gen.NotificationRuleActionKindValues()),
 		"gateway_id": schema.StringAttribute{
 			Optional: true, Computed: true,
 			MarkdownDescription: "With `call`, the `public_id` of the Notification gateway's Connection; needed when " +
@@ -171,24 +171,17 @@ var organizationSchema = schema.Schema{
 		"workday_start": keptString("The start of the working day, `HH:MM` on the 24-hour clock, at which the " +
 			"Snooze presets end."),
 		"workday_end": keptString("The end of the working day, `HH:MM`, later than `workday_start`."),
-		"week_start": keptString("The first day of the week, such as `monday`, on which the Snooze preset " +
-			"`week_start` ends."),
-		"working_days": keptStringSet("The days of the Organization's Working hours, such as `monday`, which " +
-			"every Team without Working hours of its own follows."),
+		"week_start": OneOf(keptString("The first day of the week, such as `monday`, on which the Snooze preset "+
+			"`week_start` ends."), gen.WeekdayValues()),
+		"working_days": OneOf(keptStringSet("The days of the Organization's Working hours, such as `monday`, "+
+			"which every Team without Working hours of its own follows."), gen.WeekdayValues()),
 		"buttons": keptObject("The Organization's button set: the buttons that the Root messages of the "+
 			"Destinations that follow it show.", map[string]schema.Attribute{
 			"all": keptBool("Whether every button shows, the Snooze durations that a Route gains later included."),
 			"items": schema.ListNestedAttribute{
 				Optional: true, Computed: true,
 				MarkdownDescription: "The buttons that show, in order, when `all` is false.",
-				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"button": schema.StringAttribute{Required: true, MarkdownDescription: "`acknowledge`, " +
-						"`resolve`, `snooze` or `snooze_preset`."},
-					"snooze_seconds": schema.Int64Attribute{Optional: true, MarkdownDescription: "With `snooze`, " +
-						"the Snooze duration in seconds."},
-					"preset": schema.StringAttribute{Optional: true, MarkdownDescription: "With `snooze_preset`, " +
-						"the Snooze preset: `tomorrow` or `week_start`."},
-				}},
+				NestedObject:        schema.NestedAttributeObject{Attributes: buttonItemAttributes()},
 			},
 		}),
 		"team_label":     keptString("The Team label, whose value names a Team by its slug."),
@@ -196,11 +189,12 @@ var organizationSchema = schema.Schema{
 		"severity_mapping": keptList("The values of the severity label mapped to Severity levels; a value "+
 			"without an entry counts as `warning`.", map[string]schema.Attribute{
 			"value": schema.StringAttribute{Required: true, MarkdownDescription: "A value of the severity label."},
-			"level": schema.StringAttribute{Required: true, MarkdownDescription: "Its Severity level: `critical`, " +
-				"`warning` or `info`."},
+			"level": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "Its Severity level: " +
+				"`critical`, `warning` or `info`."}, gen.SeverityLevelValues()),
 		}),
 		"severity_styles": keptList("The emoji and colour of each Severity level.", map[string]schema.Attribute{
-			"level": schema.StringAttribute{Required: true, MarkdownDescription: "The Severity level."},
+			"level": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "The Severity level."},
+				gen.SeverityLevelValues()),
 			"emoji": schema.StringAttribute{Required: true, MarkdownDescription: "Its emoji."},
 			"color": schema.StringAttribute{Required: true, MarkdownDescription: "Its CSS hex colour, such as " +
 				"`#d32f2f`."},
@@ -214,7 +208,8 @@ var organizationSchema = schema.Schema{
 				"`alert_details_days`."),
 			"audit_log_days": keptInt64("The Audit log."),
 		}),
-		"totp_required": keptString("Who must enrol TOTP: `nobody`, `local_users` or `everyone`."),
+		"totp_required": OneOf(keptString("Who must enrol TOTP: `nobody`, `local_users` or `everyone`."),
+			gen.TotpPolicyValues()),
 		"oidc_token_grace_seconds": keptInt64("How long the Personal access tokens of an account that signs in " +
 			"through OIDC, without an offline token, keep working after its last OIDC sign-in."),
 		"notification_rules": keptObject("The default Notification rules, which every User whose rules are \"As "+

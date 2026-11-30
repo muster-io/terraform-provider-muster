@@ -559,7 +559,6 @@ func TestRouteResource_errors(t *testing.T) {
 		path path.Path
 		text string
 	}{
-		{routeConfig("a", map[string]any{"profile": "urgent"}), path.Root("profile"), `"urgent" is not a Route profile`},
 		{routeConfig("a", map[string]any{"message_labels": []any{"team"}}), path.Root("message_labels"),
 			"only with own_message_labels = true"},
 		{routeConfig("a", map[string]any{"own_message_labels": true}), path.Root("message_labels"),

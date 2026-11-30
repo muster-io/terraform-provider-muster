@@ -49,6 +49,9 @@ LICENSES_CHECKED_BY_HAND := github.com/oapi-codegen/nullable
 COVERAGE_MIN := 80
 COVER_PROFILE := $(BIN)/cover.out
 GENERATED_CLIENT := internal/client/gen/client.gen.go
+# The values of the client's enumerations of strings, which the validators of the provider's attributes take.
+GENERATED_ENUMS := internal/client/gen/enums.gen.go
+GENERATED := $(GENERATED_CLIENT) $(GENERATED_ENUMS)
 # The acceptance tests that make testacc runs: those matching ACC_RUN but not ACC_SKIP, regular expressions of go test,
 # each left out when empty. By default every TestAcc test except the _oldCLI ones, which only the job old-cli runs, on
 # Terraform 1.10 and OpenTofu 1.10: make testacc ACC_RUN='_oldCLI$$' ACC_SKIP= (a $ is written $$ for make).
@@ -93,18 +96,26 @@ testacc: ## Run the acceptance tests against muster dev: the one of MUSTER_ENDPO
 		TF_ACC=1 $(GO) test ./... $(ACC_ARGS) -count=1 -v -timeout 60m $(TESTARGS); \
 	fi
 
-generate: $(OAPI_CODEGEN) ## Generate the client in internal/client/gen/ from api/openapi.yaml
+generate: $(OAPI_CODEGEN) ## Generate the client in internal/client/gen/ from api/openapi.yaml, and its enumerations' values
 	@mkdir -p $(dir $(GENERATED_CLIENT))
 	$(OAPI_CODEGEN) -config api/codegen.yaml api/openapi.yaml
+	$(GO) run ./internal/tools/enumvalues -in $(GENERATED_CLIENT) -out $(GENERATED_ENUMS)
 
-generate-check: ## Fail when the generated client is not what make generate makes of api/openapi.yaml
-	@tmp=$$(mktemp); trap 'rm -f "$$tmp"' EXIT; \
-	cp $(GENERATED_CLIENT) "$$tmp" 2>/dev/null || : > "$$tmp"; \
+generate-check: ## Fail when a generated file is not what make generate makes of api/openapi.yaml, naming it
+	@tmp=$$(mktemp -d); trap 'rm -rf "$$tmp"' EXIT; \
+	for f in $(GENERATED); do \
+		mkdir -p "$$tmp/$$(dirname "$$f")"; \
+		cp "$$f" "$$tmp/$$f" 2>/dev/null || : > "$$tmp/$$f"; \
+	done; \
 	$(MAKE) --no-print-directory generate || exit 1; \
-	if cmp -s "$$tmp" $(GENERATED_CLIENT); then \
+	stale=; \
+	for f in $(GENERATED); do cmp -s "$$tmp/$$f" "$$f" || stale="$$stale $$f"; done; \
+	if [ -z "$$stale" ]; then \
 		echo "generated files are current"; \
 	else \
-		printf 'stale generated files:\n  %s\nrun make generate and commit the result\n' $(GENERATED_CLIENT) >&2; \
+		printf 'stale generated files:\n' >&2; \
+		printf '  %s\n' $$stale >&2; \
+		echo 'run make generate and commit the result' >&2; \
 		exit 1; \
 	fi
 

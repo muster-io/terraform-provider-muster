@@ -169,18 +169,18 @@ var escalationChainSchema = schema.Schema{
 
 func escalationStepAttributes() map[string]schema.Attribute {
 	return map[string]schema.Attribute{
-		"kind": schema.StringAttribute{Required: true, MarkdownDescription: "`page_on_call`, Page the On-call of " +
-			"`schedule_id`; `page_people`, Page the people of `user_ids`; `page_team`, Page the Team of `team_id`, " +
-			"else the chain's owning Team, through its Team mention, or everyone in the chat (`everyone`); `call`, " +
-			"call through a Notification gateway; `wait`, wait `wait_seconds`; `webhook`, send to the outgoing " +
-			"webhook Destination `destination_id`; `repeat`, go back to the step `repeat_from`, `repeat_times` " +
-			"times."},
-		"importance": schema.StringAttribute{Optional: true, Computed: true,
+		"kind": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`page_on_call`, Page the " +
+			"On-call of `schedule_id`; `page_people`, Page the people of `user_ids`; `page_team`, Page the Team of " +
+			"`team_id`, else the chain's owning Team, through its Team mention, or everyone in the chat " +
+			"(`everyone`); `call`, call through a Notification gateway; `wait`, wait `wait_seconds`; `webhook`, " +
+			"send to the outgoing webhook Destination `destination_id`; `repeat`, go back to the step " +
+			"`repeat_from`, `repeat_times` times."}, gen.EscalationStepKindValues()),
+		"importance": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 			PlanModifiers: []planmodifier.String{stepDefault{kinds: pagingStepKinds,
 				value: types.StringValue(string(gen.PageImportanceNormal))}},
 			MarkdownDescription: "With `page_on_call` and `page_people`: `normal` or `important`, the Notification " +
 				"rule of each person that the Page runs. Defaults to `normal` with those kinds, and to none with the " +
-				"others, which refuse it."},
+				"others, which refuse it."}, gen.PageImportanceValues()),
 		"schedule_id": schema.StringAttribute{Optional: true, MarkdownDescription: "With `page_on_call`, and with " +
 			"`call` and `call_target` `on_call`: the `public_id` of the Schedule, of any Team, whose On-call it " +
 			"Pages or calls."},
@@ -190,10 +190,11 @@ func escalationStepAttributes() map[string]schema.Attribute {
 		"team_id": schema.StringAttribute{Optional: true, MarkdownDescription: "With `page_team`: the `public_id` " +
 			"of the Team whose Team mention the step writes. Left out, and without `everyone`, the chain's owning " +
 			"Team."},
-		"everyone": schema.StringAttribute{Optional: true, MarkdownDescription: "With `page_team`, instead of " +
-			"`team_id`: the word for everyone in the chat, `channel`, `here`, `all` or `everyone`."},
-		"call_target": schema.StringAttribute{Optional: true, MarkdownDescription: "With `call`: `on_call`, the " +
-			"On-call of `schedule_id`, or `people`, the people of `user_ids`."},
+		"everyone": OneOf(schema.StringAttribute{Optional: true, MarkdownDescription: "With `page_team`, instead " +
+			"of `team_id`: the word for everyone in the chat, `channel`, `here`, `all` or `everyone`."},
+			gen.EscalationStepInputEveryoneValues()),
+		"call_target": OneOf(schema.StringAttribute{Optional: true, MarkdownDescription: "With `call`: `on_call`, " +
+			"the On-call of `schedule_id`, or `people`, the people of `user_ids`."}, gen.EscalationStepInputCallTargetValues()),
 		"gateway_id": schema.StringAttribute{Optional: true, Computed: true,
 			PlanModifiers: []planmodifier.String{callGateway{}},
 			MarkdownDescription: "With `call`: the `public_id` of the Notification gateway's Connection it calls " +
@@ -212,12 +213,12 @@ func escalationStepAttributes() map[string]schema.Attribute {
 			MarkdownDescription: "With every kind but `wait` and `repeat`: whether the step happens only in the " +
 				"Working hours of the chain's owning Team, else the Organization's. Defaults to `false` with those " +
 				"kinds, and to none with `wait` and `repeat`, which refuse it."},
-		"severity_condition": schema.StringAttribute{Optional: true, Computed: true,
+		"severity_condition": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 			PlanModifiers: []planmodifier.String{stepDefault{kinds: sendingStepKinds,
 				value: types.StringValue(conditionAny)}},
 			MarkdownDescription: "With every kind but `wait` and `repeat`: the Severity levels of the Alert Groups " +
 				"the step happens for, `any`, only `critical`, or `below_critical`. Defaults to `any` with those " +
-				"kinds, and to none with `wait` and `repeat`, which refuse it."},
+				"kinds, and to none with `wait` and `repeat`, which refuse it."}, gen.SeverityConditionValues()),
 	}
 }
 
