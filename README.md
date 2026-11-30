@@ -88,9 +88,43 @@ sha256sum --check --ignore-missing terraform-provider-muster_0.1.0_SHA256SUMS
 The key ID that `gpg --verify` names is the one `terraform init` and `tofu init` report, such as
 `- Installed muster-io/muster v0.1.0 (self-signed, key ID …)`.
 
-The public key and its long key ID are published here with the first release, 0.1.0.
+The project's key:
 
-<!-- maintainer: paste the armoured public key and its long key ID here -->
+- **User ID**: `Muster Authors`, RSA 4096, created 2026-11-30, no expiry
+- **Long key ID**: `A1F0A2C1A315EB67`
+- **Fingerprint**: `8DF9 EDD8 536C 2C09 3744 D0F9 A1F0 A2C1 A315 EB67`
+
+```text
+-----BEGIN PGP PUBLIC KEY BLOCK-----
+
+mQINBGsNR3kBEADjqb/O8oGhWwiAbn5AurAcqymQ70Q3lZbmPWU8coIGYsuruDtA
+M7ZzakFzdHnKEII52QUzDZ33tC5g6e30XlJZlynVpk1bL2jH7FI6Zan0KeN8z0N+
+Hq0t4bZ1u6FTLai7wep790nK+Y+zK/BmNNqVl57J+/qBXZjYH5hu65VCr96PT8Sv
+RHvFj74NGX5fr6EnB/kiCH47Xs9R6LfCbIt8AcYxfcDVIG2nq1aDFWP8WS3/4aVb
+RVa2kuhEd3y/UKcyxY2g7jObHWauCAEe8X2a6zxaAv6ydq51aqhbKr5k+hsDfFHe
+1E2b/A9Os1G3+FhIeR9AtF+wq56pFSt6MwrqP0F4LRALrx1Ei+IpO1DijG6bDpIv
+yym+//jlAQsV9fMN03wqet49QNwBL6MZ5Ow8vxXjJq93sWr4S8yttrZVJVltHrrd
+kSu/LOkRwxzva8ZbMLLkH7i8ngEJa7mYHgitTOnKLY8WqOKio0nswqQLMRXayz/j
+Ab+Fa4byZm1ZPlEzsdjPKymUHIESOwCWzI/6ZNsHKd1PG+jA8q2YO4vWF7cBjvsO
+88ASf9Jf9hCKaRydeJ7fe7Xb288KRsupR29W9p+OqYk09H8sANOgaaFE+lxxNFn6
+319kdu1nh79yabJ8e9LolKdj55H/Il53KnHEdrRykBzUMvcOVJ9Zg8qDNQARAQAB
+tA5NdXN0ZXIgQXV0aG9yc4kCbQQTAQgAVxYhBI357dhTbCwJN0TQ+aHwosGjFetn
+BQJrDUd5GxSAAAAAAAQADm1hbnUyLDIuNSsxLjEyLDAsMwIbAwULCQgHAgIiAgYV
+CgkICwIEFgIDAQIeBwIXgAAKCRCh8KLBoxXrZwVxD/0eklfNNwh3hw7bqXul+Uje
+Y9NLsY/SMhJLy4/yG61FeHG0wS44iGlzH/YYaQ1CvPkow5MFDBx7bROct+AbLsYn
+3uqJoNJ8dQelaNfNSA6YFTvwyCaxnTr+r4BZH3w9K7ODTtjrxgrtn6nSS4/0zQ1E
+NiP8buElRI9vCOpo8L70thCXE7SQluLNqYcGYsVQLr/BfQxMvN2dcjg5WJrsOHqP
+wHgHzWijuY7iu+se/C01qChlkWfu4s2M2M0/+WTtuaQS0f9B9LIUo2iqT6LYGAK5
+7aQU95F8e2755J8dCU0GHCZNtKpdluk0OoKCmflup5zBNEsNfNKCsofpVKutv6e1
+HGrSq/s+kdntGGIRUryk+SSN60VRqIoCoXWQgLKni9KMRZZhEEMvgY1jmcaU6rBa
+vac2jPgZTdq63dPeqeAQNpEpt/hUR4LWZpAYJSbCgnrsWulD+caxBRy5vDHrBBwU
+ip9/TZwt/cK8x9KZv5/u9+ePYo+HXogqnIPdfDIiylT5bHYDpnKTyH0ivK/VIWvV
+GdUurE/Uv9znjwLItX3O39AQYak6gX+bqUAUiW9Q7Ni57VQo+GwbkyITAOoY1M02
+TyaRd5nct8eX6uaoMS0+nbutjo1iX6wbmLwakN3oUnlyNKSkWm4sFMnFXD2CXuhi
+bExwLh8/6Itqf5aiMGy46Q==
+=hHMj
+-----END PGP PUBLIC KEY BLOCK-----
+```
 
 ## Development
 
