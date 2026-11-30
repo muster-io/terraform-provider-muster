@@ -6,9 +6,14 @@ package provider_test
 import (
 	"context"
 	"fmt"
+	"go/ast"
+	"go/parser"
+	"go/token"
+	"io/fs"
 	"maps"
 	"reflect"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -293,12 +298,14 @@ func TestEnumAttributes(t *testing.T) {
 }
 
 // TestEnumAttributes_requests: every enumeration of the request bodies is the field of an attribute in
-// enumAttributes, whose values it accepts, or is in requestEnumsNotOffered with its reason.
+// enumAttributes, which accepts every value of the field's enumeration and no other, or is in requestEnumsNotOffered
+// with its reason.
 func TestEnumAttributes_requests(t *testing.T) {
 	fields := map[string]reflect.Type{}
 	for _, body := range requestBodies {
 		requestEnums(body, body.Name(), map[reflect.Type]bool{}, fields)
 	}
+	constants := clientConstants(t)
 	notOffered := requestEnumsNotOffered()
 	sent := map[string]bool{}
 	for _, e := range enumAttributes() {
@@ -311,10 +318,9 @@ func TestEnumAttributes_requests(t *testing.T) {
 			t.Errorf("%s: %s is not an enumeration of a request body", e.attribute, e.request)
 			continue
 		}
-		for _, v := range e.values {
-			if !validValue(typ, v) {
-				t.Errorf("%s: %q is not a value of %s, the enumeration of %s", e.attribute, v, typ.Name(), e.request)
-			}
+		if got, want := slices.Sorted(slices.Values(e.values)), constants[typ.Name()]; !slices.Equal(got, want) {
+			t.Errorf("%s: checks %q, want every value of %s, the enumeration of %s: %q", e.attribute, got,
+				typ.Name(), e.request, want)
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(fields)) {
@@ -368,10 +374,45 @@ func requestEnums(typ reflect.Type, prefix string, seen map[reflect.Type]bool, o
 	}
 }
 
-func validValue(typ reflect.Type, v string) bool {
-	value := reflect.New(typ).Elem()
-	value.SetString(v)
-	return value.MethodByName("Valid").Call(nil)[0].Bool()
+// clientConstants are the values of the string constants of each type of the generated client, sorted, read from its
+// source: every value of an enumeration, found without enums.gen.go.
+func clientConstants(t *testing.T) map[string][]string {
+	t.Helper()
+	src, err := fs.ReadFile(repo, "internal/client/gen/client.gen.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	file, err := parser.ParseFile(token.NewFileSet(), "client.gen.go", src, parser.SkipObjectResolution)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := map[string][]string{}
+	for _, decl := range file.Decls {
+		d, ok := decl.(*ast.GenDecl)
+		if !ok || d.Tok != token.CONST {
+			continue
+		}
+		for _, spec := range d.Specs {
+			s, ok := spec.(*ast.ValueSpec)
+			typ, typed := s.Type.(*ast.Ident)
+			if !ok || !typed {
+				continue
+			}
+			for _, v := range s.Values {
+				if lit, ok := v.(*ast.BasicLit); ok && lit.Kind == token.STRING {
+					value, err := strconv.Unquote(lit.Value)
+					if err != nil {
+						t.Fatal(err)
+					}
+					out[typ.Name] = append(out[typ.Name], value)
+				}
+			}
+		}
+	}
+	for _, values := range out {
+		slices.Sort(values)
+	}
+	return out
 }
 
 // validateConfig validates cfg as the configuration of the resource typeName through the provider's server, as
