@@ -65,9 +65,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# SPDX-License-Identifier: MIT
-# Copyright The Muster Authors
-
 # The Escalation chains of a Team are imported by the Team's public_id.
 terraform import muster_team_escalation_chains.payments TM4R7T2M9K3PQA
 ```
