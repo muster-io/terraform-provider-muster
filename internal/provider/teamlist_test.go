@@ -145,8 +145,7 @@ func TestTeamListResource_errors(t *testing.T) {
 	f.failNext(http.MethodPut, "/teams/", http.StatusUnprocessableEntity, "validation_failed",
 		"/destination_entries/0/destination_id")
 	_, diags = h.create(map[string]any{"team_id": team, "entries": []any{destinationEntry("DSX", "")}})
-	hasError(t, diags, `Cannot update Team "Payments"`)
-	hasError(t, diags, `at "/destination_entries/0/destination_id"`)
+	errorAt(t, diags, path.Root("entries"), `Cannot update Team "Payments"`)
 	f.failNext(http.MethodPut, "/teams/", http.StatusPreconditionFailed, "precondition_failed", "")
 	_, diags = h.create(map[string]any{"team_id": team, "entries": []any{}})
 	hasError(t, diags, `Team "Payments" changed in Muster since Terraform last read it`)

@@ -6,6 +6,7 @@ package provider_test
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"testing"
 
@@ -84,8 +85,7 @@ func TestOutboundPolicyResource(t *testing.T) {
 
 	h.fake.failNext(http.MethodPut, http.StatusUnprocessableEntity, "/allowed/1")
 	_, diags = h.update(state, map[string]any{"allowed": []any{"127.0.0.0/8", "not an address"}})
-	// resourcekit maps a pointer to an attribute only, so an entry of a list of strings is named by its pointer.
-	hasError(t, diags, `invalid_format at "/allowed/1"`)
+	errorAt(t, diags, path.Root("allowed").AtListIndex(1), "invalid_format")
 	h.fake.failNext(http.MethodGet, http.StatusInternalServerError, "")
 	h.fake.failNext(http.MethodGet, http.StatusInternalServerError, "")
 	h.fake.failNext(http.MethodGet, http.StatusInternalServerError, "")
@@ -176,6 +176,38 @@ func TestAccOutboundPolicy_basic(t *testing.T) {
 				return fmt.Errorf("managed_by %s after the destroy", markedBy(p.ManagedBy))
 			}
 			return sameJSON(t, "the Outbound address policy", applied, p, "managed_by", "etag")
+		},
+	})
+}
+
+// TestAccOutboundPolicy_invalidAllowed: the provider accepts any string as an allowed entry, and Muster refuses one
+// that is no network, address, host name or domain with invalid_format at /allowed/1, which the provider reports at
+// allowed[1] and the CLI at that entry's line (C-33.FR-7).
+func TestAccOutboundPolicy_invalidAllowed(t *testing.T) {
+	c := accTest(t)
+	before := keepOutboundPolicy(t, c)
+	_, diags := liveHarness(t, "muster_outbound_policy", c).create(map[string]any{
+		"allowed": []any{"127.0.0.0/8", "not an address"}})
+	errorAt(t, diags, path.Root("allowed").AtListIndex(1), "(invalid_format)")
+	config := acctest.ProviderConfig + fmt.Sprintf(`
+resource "muster_outbound_policy" "this" {
+  policy = %q
+  allowed = [
+    "127.0.0.0/8",
+    "not an address",
+  ]
+  denied = %s
+}
+`, before.Policy, hclList(before.Denied))
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: config, PlanOnly: true, ExpectNonEmptyPlan: true},
+			{
+				Config: config,
+				ExpectError: regexp.MustCompile(
+					`(?s)Cannot update Outbound address policy.*\d+:\s+"not an address",.*\(invalid_format\)`),
+			},
 		},
 	})
 }

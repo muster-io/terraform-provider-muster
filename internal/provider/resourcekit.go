@@ -21,6 +21,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/schema/validator"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
 	"github.com/muster-io/terraform-provider-muster/internal/client"
 )
@@ -61,9 +62,9 @@ func (o Object) PreconditionFailed() diag.Diagnostic {
 }
 
 // ErrorDiagnostics turns an error of the API, from the verb ("create", "read", "update", "delete") of the object, into
-// diagnostics: a 412 into PreconditionFailed, each field error of a problem into an error at the attribute it points
-// at, or on the resource with the pointer, with the line and column of a template error, and any other error into one
-// error with the problem's title, detail and code.
+// diagnostics: a 412 into PreconditionFailed, each field error of a problem into an error at the attribute, list or
+// map element it points at (at the set for a pointer into a set), or on the resource with the pointer, with the line
+// and column of a template error, and any other error into one error with the problem's title, detail and code.
 func (o Object) ErrorDiagnostics(ctx context.Context, verb string, err error) diag.Diagnostics {
 	var diags diag.Diagnostics
 	summary := fmt.Sprintf(`Cannot %s %s "%s"`, verb, o.Kind, o.Name)
@@ -108,18 +109,58 @@ func (o Object) ErrorDiagnostics(ctx context.Context, verb string, err error) di
 	return diags
 }
 
+// attributePath follows a pointer through the types of the schema; a pointer into a set ends at the set, since
+// Terraform addresses a set's elements by value, not by index.
 func (o Object) attributePath(ctx context.Context, pointer string) (path.Path, bool) {
 	if o.Schema == nil {
 		return path.Empty(), false
 	}
-	p, ok := PointerPath(pointer, o.Renames)
+	p, ok := PointerPath(pointer, nil)
 	if !ok {
 		return path.Empty(), false
 	}
-	if _, d := o.Schema.AttributeAtPath(ctx, p); d.HasError() {
+	resolved := path.Empty()
+	for _, step := range p.Steps() {
+		t, d := o.Schema.TypeAtPath(ctx, resolved)
+		if d.HasError() {
+			return path.Empty(), false
+		}
+		switch t.TerraformType(ctx).(type) {
+		case tftypes.Object:
+			name, ok := step.(path.PathStepAttributeName)
+			if !ok {
+				return path.Empty(), false
+			}
+			attribute := string(name)
+			if renamed, ok := o.Renames[attribute]; ok {
+				attribute = renamed
+			}
+			resolved = resolved.AtName(attribute)
+		case tftypes.List:
+			index, ok := step.(path.PathStepElementKeyInt)
+			if !ok {
+				return path.Empty(), false
+			}
+			resolved = resolved.AtListIndex(int(index))
+		case tftypes.Map:
+			switch key := step.(type) {
+			case path.PathStepAttributeName:
+				resolved = resolved.AtMapKey(string(key))
+			case path.PathStepElementKeyInt:
+				resolved = resolved.AtMapKey(strconv.FormatInt(int64(key), 10))
+			default:
+				return path.Empty(), false
+			}
+		case tftypes.Set:
+			return resolved, true
+		default:
+			return path.Empty(), false
+		}
+	}
+	if _, d := o.Schema.TypeAtPath(ctx, resolved); d.HasError() {
 		return path.Empty(), false
 	}
-	return p, true
+	return resolved, true
 }
 
 // PointerPath turns the RFC 6901 pointer of a problem's field error, such as /a/0/b, into the attribute path a[0].b,
