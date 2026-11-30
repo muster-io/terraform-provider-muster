@@ -75,9 +75,10 @@ lines in their own comment syntax:
 // Copyright The Muster Authors
 ```
 
-Markdown, JSON, `go.mod`, `go.sum`, the Terraform examples (copied into the documentation as they are), generated
-files (marked `Code generated … DO NOT EDIT.`) and `api/openapi.yaml`, which states its licence in `info.license`, are
-exempt. `make lint` names every file that lacks the header.
+Markdown, JSON, `go.mod`, `go.sum`, the Terraform examples and the import examples `examples/**/import.sh` (both
+copied into the documentation as they are), generated files (marked `Code generated … DO NOT EDIT.`) and
+`api/openapi.yaml`, which states its licence in `info.license`, are exempt. `make lint` names every file that lacks the
+header.
 
 ## Dependencies and third-party code
 

@@ -87,9 +87,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# SPDX-License-Identifier: MIT
-# Copyright The Muster Authors
-
 # A Link rule is imported by its public_id, the built-in "Explore" included.
 terraform import muster_link_rule.explore KR4R7T2M9K3PQA
 ```

@@ -95,7 +95,8 @@ replaces it. `TF_ACC_TERRAFORM_PATH` chooses the CLI; for `tofu` the tests use t
   its licence, latest release date and maintenance status.
 - Every Go file, workflow, YAML file, `renovate.json5`, shell script and the Makefile start with
   `SPDX-License-Identifier: MIT` and `Copyright The Muster Authors` in their comment syntax; `make lint` names a file
-  without them.
+  without them. The Terraform examples and the import examples `examples/**/import.sh` have none: tfplugindocs copies
+  them into `docs/` as they are.
 - Comments are few: document exported identifiers, and explain only what the code cannot say.
 - Every GitHub Action is pinned by commit SHA, with its version in a comment.
 - Never copy code from Muster or another copyleft project: Muster is under the AGPL and this provider under MIT. Read
