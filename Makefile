@@ -228,9 +228,11 @@ endef
 
 # The licence header check of lint: every Go file, workflow, YAML file, Renovate configuration, shell script and the
 # Makefile start with the MIT header; generated files and the copy api/openapi.yaml are exempt. The Terraform examples
-# are not checked: tfplugindocs copies them into the documentation as they are.
+# and the import examples (examples/**/import.sh) are not checked: tfplugindocs copies them into the documentation as
+# they are.
 define HEADER_CHECK_SH
-missing=$$(find . \( -path ./bin -o -path ./dist -o -path ./.git -o -path ./internal/client/gen \) -prune -o -type f \
+missing=$$(find . \( -path ./bin -o -path ./dist -o -path ./.git -o -path ./internal/client/gen \
+	-o -path './examples/*/import.sh' \) -prune -o -type f \
 	\( -name '*.go' -o -name '*.yml' -o -name '*.yaml' -o -name '*.json5' -o -name '*.sh' -o -name Makefile \) \
 	-print | sort |
 	while IFS= read -r f; do

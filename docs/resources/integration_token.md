@@ -58,9 +58,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# SPDX-License-Identifier: MIT
-# Copyright The Muster Authors
-
 # A token is imported by <integration id>/<token id>. Muster never shows a token's value again, so value and the
 # snippets stay null after an import.
 terraform import muster_integration_token.alertmanager NT7K2M9QX4P3RA/NK3H8D2W6F9TBC

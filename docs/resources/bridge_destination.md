@@ -123,9 +123,6 @@ Import is supported using the following syntax:
 The [`terraform import` command](https://developer.hashicorp.com/terraform/cli/commands/import) can be used, for example:
 
 ```shell
-# SPDX-License-Identifier: MIT
-# Copyright The Muster Authors
-
 # A Destination is imported by its public_id; the id of a Destination of another type fails the import.
 terraform import muster_bridge_destination.alerts DS4R7T2M9K3PQA
 ```
