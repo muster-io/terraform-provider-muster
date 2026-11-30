@@ -115,7 +115,7 @@ func (o Object) attributePath(ctx context.Context, pointer string) (path.Path, b
 	if o.Schema == nil {
 		return path.Empty(), false
 	}
-	p, ok := PointerPath(pointer, nil)
+	p, ok := PointerPath(pointer)
 	if !ok {
 		return path.Empty(), false
 	}
@@ -163,10 +163,10 @@ func (o Object) attributePath(ctx context.Context, pointer string) (path.Path, b
 	return resolved, true
 }
 
-// PointerPath turns the RFC 6901 pointer of a problem's field error, such as /a/0/b, into the attribute path a[0].b,
-// with the API's field names renamed. A pointer at a query or path parameter (/query/<name>, /path/<name>) is not in
-// the request body and has no attribute path.
-func PointerPath(pointer string, renames map[string]string) (path.Path, bool) {
+// PointerPath turns the RFC 6901 pointer of a problem's field error, such as /a/0/b, into the path a[0].b of its
+// segments as they are, before any schema or rename applies. A pointer at a query or path parameter (/query/<name>,
+// /path/<name>) is not in the request body and has no path.
+func PointerPath(pointer string) (path.Path, bool) {
 	if !strings.HasPrefix(pointer, "/") || len(pointer) == 1 || strings.HasPrefix(pointer, "/query/") ||
 		strings.HasPrefix(pointer, "/path/") {
 		return path.Empty(), false
@@ -183,9 +183,6 @@ func PointerPath(pointer string, renames map[string]string) (path.Path, bool) {
 		}
 		if segment == "" {
 			return path.Empty(), false
-		}
-		if renamed, ok := renames[segment]; ok {
-			segment = renamed
 		}
 		if i == 0 {
 			p = path.Root(segment)
