@@ -138,16 +138,99 @@ func TestErrorDiagnostics(t *testing.T) {
 	}
 }
 
+var collectionsSchema = schema.Schema{
+	Attributes: map[string]schema.Attribute{
+		"id":      schema.StringAttribute{Computed: true},
+		"allowed": schema.ListAttribute{ElementType: types.StringType, Optional: true},
+		"tags":    schema.SetAttribute{ElementType: types.StringType, Optional: true},
+		"labels":  schema.MapAttribute{ElementType: types.StringType, Optional: true},
+		"steps": schema.ListNestedAttribute{
+			Optional: true,
+			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+				"id":           schema.StringAttribute{Computed: true},
+				"wait_seconds": schema.Int64Attribute{Optional: true},
+				"targets":      schema.ListAttribute{ElementType: types.StringType, Optional: true},
+				"tagset":       schema.SetAttribute{ElementType: types.StringType, Optional: true},
+			}},
+		},
+		"members": schema.SetNestedAttribute{
+			Optional: true,
+			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
+				"name": schema.StringAttribute{Required: true},
+			}},
+		},
+		"proxy": schema.SingleNestedAttribute{
+			Optional:   true,
+			Attributes: map[string]schema.Attribute{"url": schema.StringAttribute{Optional: true}},
+		},
+	},
+}
+
+func TestErrorDiagnosticsCollectionPointers(t *testing.T) {
+	o := Object{Kind: "Escalation chain", Name: "payments", Schema: &collectionsSchema,
+		Renames: map[string]string{"public_id": "id"}}
+	// An empty path stands for an error on the resource, which names the pointer.
+	for _, tc := range []struct {
+		pointer string
+		want    path.Path
+	}{
+		{"/allowed/1", path.Root("allowed").AtListIndex(1)},
+		{"/allowed", path.Root("allowed")},
+		{"/tags/2", path.Root("tags")},
+		{"/tags", path.Root("tags")},
+		{"/members/0/name", path.Root("members")},
+		{"/members/3", path.Root("members")},
+		{"/labels/team", path.Root("labels").AtMapKey("team")},
+		{"/labels/7", path.Root("labels").AtMapKey("7")},
+		{"/labels/public_id", path.Root("labels").AtMapKey("public_id")},
+		{"/labels/a~1b", path.Root("labels").AtMapKey("a/b")},
+		{"/steps/0/wait_seconds", path.Root("steps").AtListIndex(0).AtName("wait_seconds")},
+		{"/steps/1", path.Root("steps").AtListIndex(1)},
+		{"/steps/0/targets/2", path.Root("steps").AtListIndex(0).AtName("targets").AtListIndex(2)},
+		{"/steps/0/tagset/1", path.Root("steps").AtListIndex(0).AtName("tagset")},
+		{"/steps/0/public_id", path.Root("steps").AtListIndex(0).AtName("id")},
+		{"/public_id", path.Root("id")},
+		{"/proxy/url", path.Root("proxy").AtName("url")},
+		{"/owning_team_id", path.Empty()},
+		{"/allowed/first", path.Empty()},
+		{"/allowed/1/x", path.Empty()},
+		{"/steps/0/nope", path.Empty()},
+		{"/steps/012", path.Empty()},
+		{"/labels/team/x", path.Empty()},
+		{"/id/0", path.Empty()},
+		{"/query/cursor", path.Empty()},
+		{"/path/id", path.Empty()},
+	} {
+		diags := o.ErrorDiagnostics(t.Context(), "update", apiError(http.StatusUnprocessableEntity, client.Problem{
+			Title: "Validation failed", Code: "validation_failed",
+			Errors: []client.FieldError{{Pointer: tc.pointer, Code: "invalid_format"}},
+		}))
+		if len(diags) != 1 {
+			t.Fatalf("%s: %v", tc.pointer, diags)
+		}
+		got := path.Empty()
+		if withPath, ok := diags[0].(diag.DiagnosticWithPath); ok {
+			got = withPath.Path()
+		}
+		if !got.Equal(tc.want) {
+			t.Errorf("%s: at %q, want at %q (%s)", tc.pointer, got, tc.want, diags[0].Detail())
+		}
+		if onResource := got.Equal(path.Empty()); onResource !=
+			strings.Contains(diags[0].Detail(), fmt.Sprintf("invalid_format at %q", tc.pointer)) {
+			t.Errorf("%s: detail %q", tc.pointer, diags[0].Detail())
+		}
+	}
+}
+
 func TestPointerPath(t *testing.T) {
-	renames := map[string]string{"public_id": "id"}
 	for _, tc := range []struct {
 		pointer string
 		want    path.Path
 		ok      bool
 	}{
 		{"/a/0/b", path.Root("a").AtListIndex(0).AtName("b"), true},
-		{"/public_id", path.Root("id"), true},
-		{"/x/public_id", path.Root("x").AtName("id"), true},
+		{"/public_id", path.Root("public_id"), true},
+		{"/x/public_id", path.Root("x").AtName("public_id"), true},
 		{"/a~1b/c~0d", path.Root("a/b").AtName("c~d"), true},
 		{"/steps/12", path.Root("steps").AtListIndex(12), true},
 		{"/steps/012", path.Root("steps").AtName("012"), true},
@@ -161,7 +244,7 @@ func TestPointerPath(t *testing.T) {
 		{"/query", path.Root("query"), true},
 		{"/queryable/a", path.Root("queryable").AtName("a"), true},
 	} {
-		got, ok := PointerPath(tc.pointer, renames)
+		got, ok := PointerPath(tc.pointer)
 		if ok != tc.ok || !got.Equal(tc.want) {
 			t.Errorf("PointerPath(%q) = %s, %v; want %s, %v", tc.pointer, got, ok, tc.want, tc.ok)
 		}

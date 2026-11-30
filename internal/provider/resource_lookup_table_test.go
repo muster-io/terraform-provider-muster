@@ -99,11 +99,11 @@ func TestLookupTableResource_lifecycle(t *testing.T) {
 func TestLookupTableResource_errors(t *testing.T) {
 	f := newFakeConfig(t)
 	h := fakeHarness(t, "muster_lookup_table", f)
-	// A row of a set has no index: the error names the pointer.
+	// A row of a set has no index: the error is at the set.
 	f.failNext(http.MethodPost, "/lookup-tables", http.StatusUnprocessableEntity, "validation_failed",
 		"/entries/1/values")
 	_, diags := h.create(lookupTableConfig)
-	hasError(t, diags, `invalid_format at "/entries/1/values"`)
+	errorAt(t, diags, path.Root("entries"), "invalid_format")
 	f.failNext(http.MethodPost, "/lookup-tables", http.StatusUnprocessableEntity, "validation_failed", "/columns")
 	_, diags = h.create(lookupTableConfig)
 	errorAt(t, diags, path.Root("columns"), "invalid_format")
