@@ -206,12 +206,13 @@ func mentionEntriesAttribute(mentions string) schema.ListNestedAttribute {
 				MarkdownDescription: "Whom the entry mentions, with the attributes of its `kind` only: Muster refuses " +
 					"another.",
 				Attributes: map[string]schema.Attribute{
-					"kind": schema.StringAttribute{Required: true, MarkdownDescription: "`everyone` in the chat, a " +
-						"`user`, a messenger `group`, a `team`, the Teams of the Alert Group (`teams_from_label`), " +
-						"the On-call of a Team's main Schedule (`on_call_of_team`), or the On-call of each Team of " +
-						"the Alert Group (`on_call_of_teams_from_label`)."},
-					"everyone": optional("With `everyone`, the word of the messenger: `channel`, `here`, `all` or " +
-						"`everyone`."),
+					"kind": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`everyone` in the " +
+						"chat, a `user`, a messenger `group`, a `team`, the Teams of the Alert Group " +
+						"(`teams_from_label`), the On-call of a Team's main Schedule (`on_call_of_team`), or the " +
+						"On-call of each Team of the Alert Group (`on_call_of_teams_from_label`)."},
+						gen.MentionTargetKindValues()),
+					"everyone": OneOf(optional("With `everyone`, the word of the messenger: `channel`, `here`, "+
+						"`all` or `everyone`."), gen.MentionTargetInputEveryoneValues()),
 					"user_id": optional("With `user`, the User's `public_id`."),
 					"group": optional("With `group`, the group's name without `@`, such as the handle of a Slack " +
 						"user group."),
@@ -220,12 +221,12 @@ func mentionEntriesAttribute(mentions string) schema.ListNestedAttribute {
 					"team_id": optional("With `team` and `on_call_of_team`, the Muster Team's `public_id`."),
 				},
 			},
-			"events": schema.SetAttribute{
+			"events": OneOf(schema.SetAttribute{
 				Optional: true, Computed: true, ElementType: types.StringType,
 				MarkdownDescription: "The Loud events the entry applies to: " + strings.Join(events, ", ") +
 					". Left out, all of them.",
 				Default: setdefault.StaticValue(types.SetValueMust(types.StringType, values)),
-			},
+			}, gen.MentionEventValues()),
 		}},
 		Default: listdefault.StaticValue(types.ListValueMust(mentionEntryType, []attr.Value{})),
 	}
@@ -238,21 +239,14 @@ func buttonsAttribute() schema.SingleNestedAttribute {
 		MarkdownDescription: "The button set of the Destination's Root messages. Left out, `organization`: the " +
 			"Organization's button set, which `muster_organization` sets, with its later changes.",
 		Attributes: map[string]schema.Attribute{
-			"source": schema.StringAttribute{Required: true, MarkdownDescription: "`organization`, the " +
-				"Organization's button set, or `own`, the buttons of `items`."},
+			"source": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`organization`, the " +
+				"Organization's button set, or `own`, the buttons of `items`."}, gen.DestinationButtonSetSourceValues()),
 			"items": schema.ListNestedAttribute{
 				Optional: true,
 				MarkdownDescription: "With `own`, the buttons that show, in order. Muster ignores them with " +
 					"`organization`, and the state keeps the configured ones; after an import the state has none, so " +
 					"such a configuration plans one update.",
-				NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-					"button": schema.StringAttribute{Required: true, MarkdownDescription: "`acknowledge`, " +
-						"`resolve`, `snooze` or `snooze_preset`."},
-					"snooze_seconds": schema.Int64Attribute{Optional: true, MarkdownDescription: "With `snooze`, " +
-						"the Snooze duration in seconds."},
-					"preset": schema.StringAttribute{Optional: true, MarkdownDescription: "With `snooze_preset`, " +
-						"the Snooze preset: `tomorrow` or `week_start`."},
-				}},
+				NestedObject: schema.NestedAttributeObject{Attributes: buttonItemAttributes()},
 			},
 		},
 		Default: objectdefault.StaticValue(types.ObjectValueMust(destinationButtonsType.AttrTypes,
@@ -260,6 +254,18 @@ func buttonsAttribute() schema.SingleNestedAttribute {
 				"source": types.StringValue(string(gen.DestinationButtonSetSourceOrganization)),
 				"items":  types.ListNull(buttonItemType),
 			})),
+	}
+}
+
+// buttonItemAttributes are the attributes of a button of a button set, a Destination's or the Organization's.
+func buttonItemAttributes() map[string]schema.Attribute {
+	return map[string]schema.Attribute{
+		"button": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`acknowledge`, `resolve`, " +
+			"`snooze` or `snooze_preset`."}, gen.ButtonSetItemButtonValues()),
+		"snooze_seconds": schema.Int64Attribute{Optional: true, MarkdownDescription: "With `snooze`, the Snooze " +
+			"duration in seconds."},
+		"preset": OneOf(schema.StringAttribute{Optional: true, MarkdownDescription: "With `snooze_preset`, the " +
+			"Snooze preset: `tomorrow` or `week_start`."}, gen.SnoozePresetValues()),
 	}
 }
 

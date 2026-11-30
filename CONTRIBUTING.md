@@ -31,8 +31,8 @@ The Makefile is the only entry point; `make help` lists the targets:
 | `make lint` | checks the licence headers, `go.mod` and `go.sum`, and the code with golangci-lint |
 | `make test` | runs the unit tests with the race detector, and the coverage gate: 80 % of `internal/`, the generated client excluded |
 | `make testacc` | runs the acceptance tests against `muster dev`: the one `MUSTER_ENDPOINT` names, or one that `test/muster-dev.sh` starts and stops |
-| `make generate` | generates the client in `internal/client/gen/` from `api/openapi.yaml` with oapi-codegen |
-| `make generate-check` | regenerates and fails when the client was not current |
+| `make generate` | generates the client in `internal/client/gen/` from `api/openapi.yaml` with oapi-codegen, and the values of its enumerations, which the attributes' checks take, with `internal/tools/enumvalues` |
+| `make generate-check` | regenerates and fails when a generated file was not current, naming it |
 | `make spec-sync` | pins the copy of Muster's specification: `VERSION=x.y.z` for a release, `COMMIT=<sha>` for a commit, or Muster's `master`; then runs `make generate` |
 | `make spec-check` | compares `api/openapi.yaml` byte for byte with the specification of its pin and prints the difference |
 | `make docs` | generates `docs/` with tfplugindocs from the schema, `templates/` and `examples/` |

@@ -154,7 +154,7 @@ func connectionProxyAttribute() schema.SingleNestedAttribute {
 	attributes := map[string]schema.Attribute{
 		"enabled": schema.BoolAttribute{Optional: true, Computed: true, Default: booldefault.StaticBool(false),
 			MarkdownDescription: "Whether the requests go through the proxy. Defaults to `false`."},
-		"type":    kept("The proxy's type: `http`, `https` or `socks5`."),
+		"type":    OneOf(kept("The proxy's type: `http`, `https` or `socks5`."), gen.ProxyTypeValues()),
 		"address": kept("The proxy's `host:port`, which the Outbound address policy checks."),
 		"username": schema.StringAttribute{Optional: true, MarkdownDescription: "The proxy's username. Left out, " +
 			"none."},

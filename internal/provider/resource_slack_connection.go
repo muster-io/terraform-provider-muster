@@ -39,11 +39,11 @@ var slackConnectionSchema = connectionSchema(slackConnectionKind, "A Slack Conne
 	"in one workspace, which Slack Destinations post with (the Connection operations). The bot token is the "+
 	"bot's (`xoxb-…`).",
 	map[string]schema.Attribute{
-		"event_mode": schema.StringAttribute{Optional: true, Computed: true,
+		"event_mode": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(string(gen.SlackEventModeSocket)),
 			MarkdownDescription: "How the Connection receives button presses: `socket`, through a Socket Mode " +
 				"connection with the app-level token, or `http`, posted by Slack to the Connection's callback " +
-				"address and signed with the Slack signing secret. Defaults to `socket`."},
+				"address and signed with the Slack signing secret. Defaults to `socket`."}, gen.SlackEventModeValues()),
 	})
 
 func newSlackConnectionResource() resource.Resource {

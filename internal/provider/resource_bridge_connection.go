@@ -68,11 +68,11 @@ var bridgeConnectionSchema = connectionSchema(bridgeConnectionKind, "A Bridge Co
 	map[string]schema.Attribute{
 		"base_url": schema.StringAttribute{Required: true, MarkdownDescription: "The bridge's URL, with a path " +
 			"prefix if it has one." + newAddressNote},
-		"event_delivery": schema.StringAttribute{Optional: true, Computed: true,
+		"event_delivery": OneOf(schema.StringAttribute{Optional: true, Computed: true,
 			Default: stringdefault.StaticString(string(gen.BridgeEventDeliveryPoll)),
 			MarkdownDescription: "How the Connection receives events: `poll`, Muster polls the bridge, or `push`, " +
 				"the bridge posts them to the Connection's callback address signed with the push secret. Defaults " +
-				"to `poll`."},
+				"to `poll`."}, gen.BridgeEventDeliveryValues()),
 	})
 
 func newBridgeConnectionResource() resource.Resource {

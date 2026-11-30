@@ -9,7 +9,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"slices"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -61,19 +60,20 @@ var routeSchema = func() schema.Schema {
 			"for the Route to take it. `[]` takes every Alert that no Route before it took.",
 		NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 			"label": schema.StringAttribute{Required: true, MarkdownDescription: "The label's name."},
-			"op":    schema.StringAttribute{Required: true, MarkdownDescription: "`=`, `!=`, `=~` or `!~`."},
+			"op": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`=`, `!=`, `=~` or `!~`."},
+				gen.MatcherOpValues()),
 			"value": schema.StringAttribute{Required: true, MarkdownDescription: "A value, or an RE2 expression " +
 				"for `=~` and `!~`."},
 		}},
 	}
-	attributes["profile"] = schema.StringAttribute{Optional: true, Computed: true,
+	attributes["profile"] = OneOf(schema.StringAttribute{Optional: true, Computed: true,
 		Default: stringdefault.StaticString(profileInformational),
 		MarkdownDescription: "The Route profile whose values the Group key and the policy fields that the " +
 			"configuration leaves out take, as Muster's `listRouteProfiles` gives them on every plan: " +
 			"`informational`, without an Ack timeout or Reminders and with long Snooze durations, or `paging`. It " +
 			"exists only in the provider, since Muster stores the values, not the profile: a change of it changes " +
 			"only the values that the configuration leaves out, and an import takes the profile whose values the " +
-			"Route shares most, `informational` on a tie. Defaults to `informational`."}
+			"Route shares most, `informational` on a tie. Defaults to `informational`."}, gen.RouteProfileIdValues())
 	return schema.Schema{
 		MarkdownDescription: "A Route (the Route operations) with its Matchers, its Destinations and Escalation " +
 			"chains with their Severity conditions, its message templates and its policy. A new Route goes last " +
@@ -103,16 +103,9 @@ func routeObject(name types.String) Object {
 	return Object{Kind: "Route", Name: name.ValueString(), Schema: &routeSchema}
 }
 
-// ValidateConfig checks the enumeration of profile, and that message_labels is set exactly with own_message_labels.
+// ValidateConfig checks that message_labels is set exactly with own_message_labels.
 func (r *routeResource) ValidateConfig(ctx context.Context, req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse) {
-	var profile types.String
-	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("profile"), &profile)...)
-	if known(profile) && !slices.Contains([]string{profilePaging, profileInformational}, profile.ValueString()) {
-		resp.Diagnostics.AddAttributeError(path.Root("profile"), "Unknown Route profile",
-			fmt.Sprintf("%q is not a Route profile: choose %s or %s.", profile.ValueString(), profileInformational,
-				profilePaging))
-	}
 	validateMessageLabels(ctx, req, resp, true)
 }
 

@@ -562,21 +562,23 @@ func TestAccOidcSettings_secretCleared(t *testing.T) {
 }
 
 // TestAccOidcSettings_mapping: the Role mapping is group_mappings, each entry with claim, group and role, in order;
-// the server refuses an unknown Role with a diagnostic at that entry's role (C-33.FR-5, FR-7).
+// the plan refuses an unknown Role with a diagnostic at that entry's role, before any request, so the mapping in
+// Muster stays (C-33.FR-5, FR-7).
 func TestAccOidcSettings_mapping(t *testing.T) {
 	c := accTest(t)
 	keepOidcSettings(t, c)
-	helperresource.Test(t, helperresource.TestCase{
-		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
-		Steps: []helperresource.TestStep{
-			{
-				Config: oidcConfig(`
+	mapping := oidcConfig(`
   group_mappings = [
     { claim = "groups", group = "platform/*", role = "admin" },
     { group = "oncall", role = "responder" },
     { claim = "roles", group = "readers", role = "viewer" },
   ]
-`),
+`)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{
+				Config: mapping,
 				Check: checkOidcSettings(t, c, func(s *gen.OidcSettings) error {
 					if got := mappingsText(s.GroupMappings); got !=
 						"groups:platform/*=admin :oncall=responder roles:readers=viewer " {
@@ -597,9 +599,19 @@ func TestAccOidcSettings_mapping(t *testing.T) {
     { claim = "groups", group = "owners", role = "owner" },
   ]
 `),
-				// The detail ends at the code: a field error that names no attribute would add its pointer. Terraform
-				// shows the resource's line, since it cannot point into an attribute's expression.
-				ExpectError: regexp.MustCompile(`(?s)Cannot update OIDC settings.*\(invalid_format\)\s*\z`),
+				PlanOnly: true,
+				ExpectError: spaced(`Attribute group_mappings[1].role value must be one of: ["admin" "responder" ` +
+					`"viewer"], got: "owner"`),
+			},
+			{
+				Config: mapping,
+				Check: checkOidcSettings(t, c, func(s *gen.OidcSettings) error {
+					if got := mappingsText(s.GroupMappings); got !=
+						"groups:platform/*=admin :oncall=responder roles:readers=viewer " {
+						return fmt.Errorf("mapping %s after the refused plan", got)
+					}
+					return nil
+				}),
 			},
 		},
 	})

@@ -47,8 +47,9 @@ var outboundPolicySchema = schema.Schema{
 		"addresses — are Muster's and not an attribute.",
 	Attributes: map[string]schema.Attribute{
 		"etag": ETagAttribute(),
-		"policy": keptString("`standard` allows private addresses and blocks loopback unless an allowed network " +
-			"includes it; `strict` allows only public addresses and the allowed networks."),
+		"policy": OneOf(keptString("`standard` allows private addresses and blocks loopback unless an allowed "+
+			"network includes it; `strict` allows only public addresses and the allowed networks."),
+			gen.OutboundPolicyPolicyValues()),
 		"allowed": keptStringList("The allowed networks in CIDR form or bare addresses, host names, and domains " +
 			"written `*.example.org`."),
 		"denied": keptStringList("The denied networks, host names and domains, written as in `allowed`; a denied " +

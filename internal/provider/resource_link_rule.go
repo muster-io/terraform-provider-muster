@@ -84,7 +84,8 @@ var linkRuleSchema = schema.Schema{
 				"to apply, as a Route's. Defaults to none, which matches every Alert Group.",
 			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				"label": schema.StringAttribute{Required: true, MarkdownDescription: "The label's name."},
-				"op":    schema.StringAttribute{Required: true, MarkdownDescription: "`=`, `!=`, `=~` or `!~`."},
+				"op": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`=`, `!=`, `=~` or `!~`."},
+					gen.MatcherOpValues()),
 				"value": schema.StringAttribute{Required: true, MarkdownDescription: "A value, or an RE2 " +
 					"expression for `=~` and `!~`."},
 			}},
@@ -94,8 +95,9 @@ var linkRuleSchema = schema.Schema{
 			Required:            true,
 			MarkdownDescription: "How many links the rule makes.",
 			Attributes: map[string]schema.Attribute{
-				"type": schema.StringAttribute{Required: true, MarkdownDescription: "`alert_group`, one link for " +
-					"the Alert Group, or `label_value`, one link per value of `label` among its Alerts."},
+				"type": OneOf(schema.StringAttribute{Required: true, MarkdownDescription: "`alert_group`, one link " +
+					"for the Alert Group, or `label_value`, one link per value of `label` among its Alerts."},
+					gen.LinkRuleScopeTypeValues()),
 				"label": schema.StringAttribute{Optional: true, MarkdownDescription: "With `label_value`, the " +
 					"label whose every value makes a link, as `.Value` of the URL template."},
 			},

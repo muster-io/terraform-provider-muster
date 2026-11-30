@@ -13,6 +13,9 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/hashicorp/terraform-plugin-framework-validators/listvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/setvalidator"
+	"github.com/hashicorp/terraform-plugin-framework-validators/stringvalidator"
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -52,6 +55,21 @@ func ETagAttribute() schema.StringAttribute {
 		MarkdownDescription: "The object's ETag from Muster's last answer, sent as `If-Match` with every update and " +
 			"delete.",
 	}
+}
+
+// OneOf adds to a the check at plan time that its value, or each element of its list or set, is one of values: the
+// enumeration of its API field, from the generated gen.<Type>Values. Every bound stays Muster's.
+func OneOf[A schema.StringAttribute | schema.ListAttribute | schema.SetAttribute](a A, values []string) A {
+	check := stringvalidator.OneOf(values...)
+	switch a := any(&a).(type) {
+	case *schema.StringAttribute:
+		a.Validators = append(a.Validators, check)
+	case *schema.ListAttribute:
+		a.Validators = append(a.Validators, listvalidator.ValueStringsAre(check))
+	case *schema.SetAttribute:
+		a.Validators = append(a.Validators, setvalidator.ValueStringsAre(check))
+	}
+	return a
 }
 
 // PreconditionFailed is the error of a 412, and of a shared object whose managed part changed since the prior state.
