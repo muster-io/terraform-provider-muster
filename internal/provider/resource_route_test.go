@@ -7,6 +7,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"regexp"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
@@ -336,7 +338,7 @@ func TestRouteResource_schema(t *testing.T) {
 		}
 	}
 	for _, name := range []string{"position", "urgent", "destination_ids", "chains", "destinations", "storm",
-		"storm_active", "open_alert_group_count", "template_error", "is_default", "managed_by", "owning_team"} {
+		"storm_active", "open_alert_group_count", "template_error", "is_default", "owning_team"} {
 		if _, ok := h.sch.Attributes[name]; ok {
 			t.Errorf("%s is an attribute", name)
 		}
@@ -345,8 +347,15 @@ func TestRouteResource_schema(t *testing.T) {
 		t.Error("the documentation does not name moveOpenAlertGroups")
 	}
 	d := fakeHarness(t, "muster_default_route", newFakeRouting(t).fakeMuster)
+	for _, sch := range []schema.Schema{h.sch, d.sch} {
+		for _, key := range []string{"managed_by", "profile_change_id"} {
+			if a := sch.Attributes[key]; a == nil || !a.IsComputed() || a.IsOptional() {
+				t.Errorf("%s must be read-only", key)
+			}
+		}
+	}
 	for name, a := range d.sch.Attributes {
-		if name != "id" && name != "etag" && (!a.IsOptional() || !a.IsComputed()) {
+		if name != "id" && name != "etag" && name != "managed_by" && name != "profile_change_id" && (!a.IsOptional() || !a.IsComputed()) {
 			t.Errorf("%s of the Default route is not optional and computed", name)
 		}
 	}
@@ -790,6 +799,7 @@ func TestAccRoute_basic(t *testing.T) {
 	deleteRouteLater(t, c, &id)
 	profiles := routeProfiles(t, c)
 	paging, informational := profiles["paging"]["policy"].(map[string]any), profiles["informational"]["policy"].(map[string]any)
+	wantPolicy := maps.Clone(informational)
 	targets := routeTargets(slug)
 	helperresource.Test(t, helperresource.TestCase{
 		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
@@ -802,6 +812,12 @@ func TestAccRoute_basic(t *testing.T) {
 					captureID("muster_escalation_chain.this", &chain), captureID(routeResource, &id),
 					checkRoute(t, c, &id, func(r map[string]any) error {
 						p := r["policy"].(map[string]any)
+						// Muster sets Loud events at creation. Changing the provider's
+						// Route profile must preserve that original choice.
+						if p["loud_events"] == nil || jsonValue(p["loud_events"]) != jsonValue(paging["loud_events"]) {
+							return fmt.Errorf("initial Loud events %v, want %v", p["loud_events"], paging["loud_events"])
+						}
+						wantPolicy["loud_events"] = p["loud_events"]
 						entries := jsonValue(r["destination_entries"]) + jsonValue(r["chain_entries"])
 						wantEntries := fmt.Sprintf(`[{"destination_id":%q,"severity_condition":"critical"}]`+
 							`[{"chain_id":%q,"severity_condition":"any"}]`, destination, chain)
@@ -833,7 +849,7 @@ func TestAccRoute_basic(t *testing.T) {
 					helperresource.TestCheckResourceAttr(routeResource, "policy.ack_timeout.enabled", "true"),
 					noAttributes(routeResource, "urgent", "destination_ids", "position", "is_default", "chains",
 						"destinations", "storm", "storm_active", "open_alert_group_count", "template_error",
-						"owning_team", "managed_by", "created_at")),
+						"owning_team", "created_at")),
 			},
 			{
 				Config: targets + routeHCL("tf-acc "+slug, slug, fullRoute),
@@ -851,7 +867,8 @@ func TestAccRoute_basic(t *testing.T) {
 				}},
 				Check: checkRoute(t, c, &id, func(r map[string]any) error {
 					p := r["policy"].(map[string]any)
-					if jsonValue(p["snooze_durations_seconds"]) != jsonValue(informational["snooze_durations_seconds"]) ||
+					if jsonValue(p["loud_events"]) != jsonValue(wantPolicy["loud_events"]) ||
+						jsonValue(p["snooze_durations_seconds"]) != jsonValue(informational["snooze_durations_seconds"]) ||
 						jsonValue(p["ack_timeout"]) != jsonValue(informational["ack_timeout"]) ||
 						jsonValue(p["reminders"]) != `{"cap_seconds":43200,"enabled":false,"first_interval_seconds":14400}` ||
 						p["reopen_window_seconds"] != 600.0 || r["minimum_severity"] != "critical" {
@@ -861,15 +878,15 @@ func TestAccRoute_basic(t *testing.T) {
 				}),
 			},
 			{
-				// Left out, every attribute returns to its default, and the Group key and the policy to the default
-				// profile's.
+				// The Group key and managed policy fields return to the default
+				// profile's values. The full policy still includes the original Loud events.
 				Config: targets + routeHCL("tf-acc "+slug, slug, ""),
 				Check: checkRoute(t, c, &id, func(r map[string]any) error {
 					if r["description"] != "" || r["minimum_severity"] != "none" || r["deliver_to_teams"] != false ||
 						r["owning_team_id"] != nil || r["own_message_labels"] != false ||
 						jsonValue(r["destination_entries"]) != "[]" || jsonValue(r["chain_entries"]) != "[]" ||
 						jsonValue(r["group_key"]) != jsonValue(profiles["informational"]["group_key"]) ||
-						jsonValue(r["policy"]) != jsonValue(informational) {
+						jsonValue(r["policy"]) != jsonValue(wantPolicy) {
 						return fmt.Errorf("Route %v returned to the defaults", r)
 					}
 					return nil
@@ -1044,4 +1061,104 @@ func TestAccRoute_import(t *testing.T) {
 			{Config: config, ResourceName: routeResource, ImportState: true, ImportStateVerify: true},
 		},
 	})
+}
+
+// Old label writes change the profile projection under the same assignment.
+// Verify the imported projection, an explicit channel and a later layer reset.
+func TestAccMessageProfileLegacyLabels(t *testing.T) {
+	for _, address := range []string{routeResource, defaultRouteResource} {
+		t.Run(address, func(t *testing.T) {
+			c := accTest(t)
+			slug := "tf-acc-" + randomString(8)
+			compact := builtinProfileID(t, c, "compact")
+			var id string
+			if address == defaultRouteResource {
+				before := keepDefaultRoute(t, c)
+				id = before["id"].(string)
+				t.Cleanup(func() {
+					changeRoute(t, c, id, func(in map[string]any) {
+						in["own_message_labels"] = false
+						in["message_profile"] = map[string]any{"route_override": map[string]any{}, "route_channels": map[string]any{}}
+					})
+					changeRoute(t, c, id, func(in map[string]any) { in["message_profile"] = before["message_profile"] })
+				})
+			} else {
+				deleteRouteLater(t, c, &id)
+			}
+			config := func(body string) string {
+				if address == defaultRouteResource {
+					return acctest.ProviderConfig + defaultRouteHCL(body)
+				}
+				return acctest.ProviderConfig + routeHCL(slug, slug, body)
+			}
+			presentation := fmt.Sprintf(`
+  message_profile = {
+    profile_id = %q
+    route_channels = {
+      telegram = { thread = jsonencode({ limit = 2 }) }
+    }
+  }
+`, compact)
+			labels := config(presentation + `
+  own_message_labels = true
+  message_labels = ["namespace"]
+`)
+			edited := config(`
+  own_message_labels = true
+  message_labels = ["service"]
+`)
+			reset := config(presentation + "  own_message_labels = false")
+			local := config(`
+  message_profile = {
+    route_override = { thread = jsonencode({ limit = 3 }) }
+  }
+`)
+			clearLayers := config(`
+  message_profile = { route_override = {}, route_channels = {} }
+`)
+			check := func(label string) helperresource.TestCheckFunc {
+				return checkRoute(t, c, &id, func(r map[string]any) error {
+					p := r["message_profile"].(map[string]any)
+					if p["profile_id"] != compact || r["own_message_labels"] != (label != "") {
+						return fmt.Errorf("wrong assignment or label ownership on %s", id)
+					}
+					if jsonValue(p["route_channels"]) != `{"telegram":{"thread":{"limit":2}}}` {
+						return fmt.Errorf("label edit changed the Telegram Thread")
+					}
+					if label != "" {
+						if jsonValue(r["message_labels"]) != jsonValue([]string{label}) || p["route_override"] == nil {
+							return fmt.Errorf("missing projected labels on %s", id)
+						}
+					} else if p["route_override"] != nil {
+						return fmt.Errorf("the common layer retained the old labels")
+					}
+					return nil
+				})
+			}
+			empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+			helperresource.Test(t, helperresource.TestCase{
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				Steps: []helperresource.TestStep{
+					{Config: config(presentation), Check: captureID(address, &id)},
+					{Config: labels, Check: check("namespace")},
+					{Config: labels, ResourceName: address, ImportState: true, ImportStateVerify: true},
+					{Config: edited, Check: check("service")},
+					{Config: edited, ConfigPlanChecks: empty},
+					{Config: reset, Check: check("")},
+					{Config: reset, ConfigPlanChecks: empty},
+					{Config: local, Check: helperresource.ComposeTestCheckFunc(
+						helperresource.TestCheckResourceAttr(address, "message_profile.route_override.thread", `{"limit":3}`),
+						helperresource.TestCheckResourceAttr(address, "message_profile.route_channels.telegram.thread", `{"limit":2}`))},
+					{Config: clearLayers, Check: checkRoute(t, c, &id, func(r map[string]any) error {
+						p := r["message_profile"].(map[string]any)
+						if p["profile_id"] != compact || p["route_override"] != nil || p["route_channels"] != nil {
+							return fmt.Errorf("clear did not preserve only the explicit assignment")
+						}
+						return nil
+					})},
+					{Config: clearLayers, ConfigPlanChecks: empty},
+				},
+			})
+		})
+	}
 }

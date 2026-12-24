@@ -4,16 +4,47 @@
 package provider
 
 import (
+	"context"
 	"fmt"
+	"net/http"
 	"regexp"
 	"strconv"
 	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+
+	"github.com/muster-io/terraform-provider-muster/internal/client"
+	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
 )
 
 // MinimumMusterVersion is the oldest Muster this provider works with: the release that carries managed_by.
 const MinimumMusterVersion = "0.2.0"
+
+// Service accounts can read upgrade status. Only interactive sessions can use /me.
+func profilesReady(ctx context.Context, c *client.Client, diags *diag.Diagnostics) bool {
+	if diags.HasError() {
+		return false
+	}
+	r, err := c.GetMessageProfileUpgradeStatusWithResponse(ctx)
+	if err == nil {
+		err = client.CheckResponse(r.HTTPResponse, r.Body)
+	}
+	if err != nil {
+		switch client.StatusOf(err) {
+		case http.StatusNotFound, http.StatusNotImplemented:
+			diags.AddError("Muster does not support Message profiles",
+				"Upgrade this server before managing Message profiles. Other configuration still works with Muster 0.2.0 or newer.")
+		default:
+			diags.Append(Object{Kind: "Message profile upgrade", Name: c.Endpoint}.ErrorDiagnostics(ctx, "read", err)...)
+		}
+		return false
+	}
+	if r.JSON200 == nil || r.JSON200.Phase != gen.MessageProfileUpgradeStatusPhaseActive {
+		diags.AddError("Message profiles are not active", "Wait for the upgrade to finish, then run a new plan.")
+		return false
+	}
+	return true
+}
 
 var releaseVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 

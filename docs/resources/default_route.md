@@ -15,6 +15,8 @@ The Default route (`getRoute`, `updateRoute`): the Route whose `is_default` is t
 ```terraform
 # The Default route takes every Alert that no other Route takes: here to a catch-all channel and to the Teams from the
 # Team label. Every attribute left out keeps its value in Muster.
+# In particular, adoption keeps its Message profile. To return to inheritance after
+# importing it, add message_profile = { inherit = true } and review the losses.
 resource "muster_default_route" "this" {
   destination_entries = [{ destination_id = muster_mattermost_destination.unrouted.id }]
   deliver_to_teams    = true
@@ -36,6 +38,7 @@ resource "muster_default_route" "this" {
 - `destination_entries` (Attributes Set) The Route's Destinations, each once with its Severity condition, checked against the Severity level of each Alert Group of the Route. A set: Muster keeps them in the order of their ids. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--destination_entries))
 - `group_key` (List of String) The Group key: the label names whose values split the Route's Alerts into Alert Groups, in order; a missing label counts as an empty value. Left out, it keeps its value in Muster, which is read into the state.
 - `message_labels` (List of String) With `own_message_labels`, the label names of the line of key labels of the Route's Root messages ("Labels in the message"), in order. Without it, Muster computes the list from the Group key and the Organization's settings, and the attribute is null. Left out, it keeps its value in Muster, which is read into the state.
+- `message_profile` (Attributes) Message presentation, independent of the Route profile. A new Route inherits by default. Omission on update or adoption keeps the current choice and differences. (see [below for nested schema](#nestedatt--message_profile))
 - `minimum_severity` (String) The Minimum severity: the lowest Severity level the Route gives its Alert Groups, `none`, `warning` or `critical`. A change applies at once to the Route's open Alert Groups. Left out, it keeps its value in Muster, which is read into the state.
 - `own_message_labels` (Boolean) Whether the Route has its own list of "Labels in the message", `message_labels`, which it then needs. Left out, it keeps its value in Muster, which is read into the state.
 - `owning_team_id` (String) The `public_id` of the Team that owns the Route, which only organizes and filters and never adds delivery. Since null keeps the owner, the provider cannot clear it: clear it in the web UI or through the API. Left out, it keeps its value in Muster, which is read into the state.
@@ -46,6 +49,8 @@ resource "muster_default_route" "this" {
 
 - `etag` (String) The object's ETag from Muster's last answer, sent as `If-Match` with every update and delete.
 - `id` (String) The Route's `public_id`.
+- `managed_by` (String) The management mark read from Muster. The next apply sets it to terraform, including after import.
+- `profile_change_id` (String) Fingerprint of the last Message profile change reviewed through this resource. A different impact invalidates the plan.
 
 <a id="nestedatt--chain_entries"></a>
 ### Nested Schema for `chain_entries`
@@ -69,6 +74,91 @@ Required:
 Optional:
 
 - `severity_condition` (String) The Severity levels of the Alert Groups it applies to: `any`, only `critical`, or `below_critical`. Defaults to `any`.
+
+
+<a id="nestedatt--message_profile"></a>
+### Nested Schema for `message_profile`
+
+Optional:
+
+- `inherit` (Boolean) Set true to return to the Organization default. Review the loss of local settings in the plan.
+- `profile_id` (String) Explicit Message profile ID. Null or omitted keeps the choice.
+- `route_channels` (Attributes Map) Differences by messenger (mattermost, slack, telegram, bridge). An empty map clears the layer. (see [below for nested schema](#nestedatt--message_profile--route_channels))
+- `route_override` (Attributes) Common Route differences. Omit to keep them, use {} to clear them. (see [below for nested schema](#nestedatt--message_profile--route_override))
+
+<a id="nestedatt--message_profile--route_channels"></a>
+### Nested Schema for `message_profile.route_channels`
+
+Optional:
+
+- `blocks` (Attributes List) Message blocks in display order. Keep each block's ID when moving it. (see [below for nested schema](#nestedatt--message_profile--route_channels--blocks))
+- `changes` (Attributes List) Sparse edits and moves by Message block ID. (see [below for nested schema](#nestedatt--message_profile--route_channels--changes))
+- `order` (List of String) Local order of middle blocks by ID.
+- `reset_thread` (List of String) Thread settings to reset.
+- `thread` (String) Thread overrides of the Alert style as a JSON object, for example jsonencode({ limit = 3 }).
+
+<a id="nestedatt--message_profile--route_channels--blocks"></a>
+### Nested Schema for `message_profile.route_channels.blocks`
+
+Required:
+
+- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
+- `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
+
+
+<a id="nestedatt--message_profile--route_channels--changes"></a>
+### Nested Schema for `message_profile.route_channels.changes`
+
+Required:
+
+- `id` (String) The Message block ID.
+
+Optional:
+
+- `after` (String) Move after this Message block ID.
+- `before` (String) Move before this Message block ID when the predecessor is absent.
+- `reset` (List of String) Names of settings to reset.
+- `settings` (String) Settings to pin as a JSON object, including false, empty lists and values equal to the parent.
+
+
+
+<a id="nestedatt--message_profile--route_override"></a>
+### Nested Schema for `message_profile.route_override`
+
+Optional:
+
+- `blocks` (Attributes List) Message blocks in display order. Keep each block's ID when moving it. (see [below for nested schema](#nestedatt--message_profile--route_override--blocks))
+- `changes` (Attributes List) Sparse edits and moves by Message block ID. (see [below for nested schema](#nestedatt--message_profile--route_override--changes))
+- `order` (List of String) Local order of middle blocks by ID.
+- `reset_thread` (List of String) Thread settings to reset.
+- `thread` (String) Thread overrides of the Alert style as a JSON object, for example jsonencode({ limit = 3 }).
+
+<a id="nestedatt--message_profile--route_override--blocks"></a>
+### Nested Schema for `message_profile.route_override.blocks`
+
+Required:
+
+- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
+- `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
+
+
+<a id="nestedatt--message_profile--route_override--changes"></a>
+### Nested Schema for `message_profile.route_override.changes`
+
+Required:
+
+- `id` (String) The Message block ID.
+
+Optional:
+
+- `after` (String) Move after this Message block ID.
+- `before` (String) Move before this Message block ID when the predecessor is absent.
+- `reset` (List of String) Names of settings to reset.
+- `settings` (String) Settings to pin as a JSON object, including false, empty lists and values equal to the parent.
+
+
 
 
 <a id="nestedatt--policy"></a>

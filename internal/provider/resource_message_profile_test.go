@@ -1,0 +1,304 @@
+// SPDX-License-Identifier: MIT
+// Copyright The Muster Authors
+
+package provider_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/path"
+	helperresource "github.com/hashicorp/terraform-plugin-testing/helper/resource"
+	"github.com/hashicorp/terraform-plugin-testing/plancheck"
+	"github.com/hashicorp/terraform-plugin-testing/terraform"
+
+	"github.com/muster-io/terraform-provider-muster/internal/acctest"
+	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
+)
+
+func profileDocumentConfig() map[string]any {
+	return map[string]any{"blocks": []any{map[string]any{"id": "MB000000000001", "kind": "heading", "settings": `{ "show_number": true }`}}}
+}
+
+func TestMessageProfileLifecycle(t *testing.T) {
+	var mu sync.Mutex
+	var stored map[string]any
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/message-profiles", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.Method != http.MethodPost {
+			t.Error("unexpected method")
+		}
+		if err := json.NewDecoder(r.Body).Decode(&stored); err != nil {
+			t.Error(err)
+		}
+		if stored["managed_by"] != "terraform" || stored["name"] != "Operations" {
+			t.Error("missing mark or name")
+		}
+		stored["id"], stored["content_revision"], stored["etag"] = "MP1", 1, `"1"`
+		fakeJSON(w, http.StatusCreated, `"1"`, stored)
+	})
+	mux.HandleFunc("/api/v1/message-profiles/{id}", func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		if r.PathValue("id") == "MP0" {
+			fakeJSON(w, http.StatusOK, `"1"`, map[string]any{"name": "Compact", "system_key": "compact", "id": "MP0"})
+			return
+		}
+		if r.Method == http.MethodPut {
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			if body["managed_by"] != "terraform" || r.Header.Get("If-Match") != `"1"` || body["document"] != nil {
+				t.Error("wrong rename request")
+			}
+			stored["name"], stored["etag"] = body["name"], `"2"`
+		}
+		fakeJSON(w, http.StatusOK, stored["etag"].(string), stored)
+	})
+	f := profileServer(t, mux)
+	h := fakeHarness(t, "muster_message_profile", f)
+	cfg := map[string]any{"name": "Operations", "document": profileDocumentConfig()}
+	mustOK(t, h.validate(cfg, true))
+	s, d := h.create(cfg)
+	mustOK(t, d)
+	read, d := h.read(s)
+	mustOK(t, d)
+	if !read.Raw.Equal(s.Raw) {
+		t.Fatal("read lost the configured JSON spelling")
+	}
+	cfg["name"] = "Updated"
+	s, d = h.update(s, cfg)
+	mustOK(t, d)
+	if stringAt(t, s, path.Root("name")).ValueString() != "Updated" || stringAt(t, s, path.Root("etag")).ValueString() != `"2"` {
+		t.Fatal("rename not stored")
+	}
+	imported, d := h.importAndRead("MP1")
+	mustOK(t, d)
+	if stringAt(t, imported, path.Root("name")).ValueString() != "Updated" {
+		t.Error("import")
+	}
+	_, d = h.importAndRead("MP0")
+	hasError(t, d, "read-only")
+	f.failNext(http.MethodGet, "/message-profiles/MP1", http.StatusNotFound, "not_found", "")
+	gone, d := h.read(imported)
+	mustOK(t, d)
+	if !gone.Raw.IsNull() {
+		t.Fatal("deleted profile still in state")
+	}
+	for _, status := range []int{http.StatusNotFound, http.StatusForbidden} {
+		f.failNext(http.MethodGet, "/message-profile-upgrade", status, "unavailable", "")
+		if _, d := h.create(cfg); !d.HasError() {
+			t.Errorf("create allowed after status %d", status)
+		}
+	}
+	cfg["replacements"] = []any{map[string]any{"route_id": "RT1", "inherit": true, "profile_id": "MP2"}}
+	hasError(t, h.validate(cfg, true), "Incomplete Message profile replacement")
+}
+
+const messageProfileResource = "muster_message_profile.this"
+
+func operationsProfileConfig(name, blocks string) string {
+	return acctest.ProviderConfig + fmt.Sprintf(`
+resource "muster_message_profile" "this" {
+  name = %q
+  document = {
+    blocks = [
+      { id = "MB000000000001", kind = "heading", settings = jsonencode({ show_number = true }) },
+      %s
+    ]
+    thread = jsonencode({ limit = 3 })
+  }
+}
+`, name, blocks)
+}
+
+func TestAccMessageProfileLifecycle(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	const first = `{ id = "MB000000000002", kind = "labels", settings = jsonencode({ source = "group" }) },`
+	const second = `{ id = "MB000000000003", kind = "labels", settings = jsonencode({ source = "group" }) },`
+	initial := operationsProfileConfig(name, first)
+	reordered := operationsProfileConfig(name+"-updated", second+"\n      "+first)
+	removed := operationsProfileConfig(name+"-updated", second)
+	var id string
+	verify := func(blocks ...string) helperresource.TestCheckFunc {
+		return func(*terraform.State) error {
+			reply, err := c.GetMessageProfileWithResponse(cleanupContext(), id)
+			if err != nil {
+				return err
+			}
+			checkResponse(t, reply.HTTPResponse, reply.Body)
+			if reply.JSON200 == nil || mark(reply.JSON200.ManagedBy) != "terraform" || len(reply.JSON200.Document.Blocks) != len(blocks)+1 {
+				return fmt.Errorf("unexpected profile after update")
+			}
+			for i, want := range blocks {
+				if reply.JSON200.Document.Blocks[i+1].Id != want {
+					return fmt.Errorf("block %d lost its identity", i)
+				}
+			}
+			return nil
+		}
+	}
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		CheckDestroy: func(*terraform.State) error {
+			if id != "" {
+				if _, status := objectJSON(t, c, "message-profiles", id); status != http.StatusNotFound {
+					return fmt.Errorf("profile survived destroy: %d", status)
+				}
+			}
+			return nil
+		},
+		Steps: []helperresource.TestStep{
+			{Config: initial, Check: helperresource.ComposeTestCheckFunc(captureID(messageProfileResource, &id), verify("MB000000000002"))},
+			{Config: initial, ResourceName: messageProfileResource, ImportState: true, ImportStateVerify: true},
+			{Config: reordered, Check: verify("MB000000000003", "MB000000000002")},
+			{Config: removed, Check: verify("MB000000000003")},
+			{Config: removed, ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		},
+	})
+}
+
+func TestAccMessageProfileStaleTarget(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	var id string
+	initial := operationsProfileConfig(name, `{ id = "MB000000000002", kind = "labels", settings = jsonencode({ source = "group" }) },`)
+	remove := operationsProfileConfig(name, "")
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: initial, Check: captureID(messageProfileResource, &id)},
+			{Config: remove, ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+				changeBetweenPlanAndApply(func() {
+					read, err := c.GetMessageProfileWithResponse(cleanupContext(), id)
+					if err != nil {
+						t.Fatal(err)
+					}
+					checkResponse(t, read.HTTPResponse, read.Body)
+					edit, err := c.UpdateMessageProfileWithResponse(cleanupContext(), id, &gen.UpdateMessageProfileParams{IfMatch: *read.JSON200.Etag},
+						gen.UpdateMessageProfileInput{Name: new(name + "-changed")})
+					if err != nil {
+						t.Fatal(err)
+					}
+					checkResponse(t, edit.HTTPResponse, edit.Body)
+				}),
+			}}, ExpectError: spaced("changed in Muster since Terraform last read it")},
+			{PreConfig: func() {
+				read, err := c.GetMessageProfileWithResponse(cleanupContext(), id)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkResponse(t, read.HTTPResponse, read.Body)
+				if read.JSON200.Name != name+"-changed" || len(read.JSON200.Document.Blocks) != 2 {
+					t.Fatal("failed change wrote part of the profile")
+				}
+			}, Config: initial},
+			{Config: remove},
+		},
+	})
+}
+
+// Breaking either dependency leaves the target ETag unchanged. Destroy has
+// no planned attributes, so this also tests that the CLI carries private data.
+func TestAccMessageProfileStaleDestroy(t *testing.T) {
+	for _, drift := range []string{"new_route", "default"} {
+		t.Run(drift, func(t *testing.T) {
+			c := accTest(t)
+			name := "tf-acc-" + randomString(8)
+			var profile, route, etag, routeTag string
+			var audit string
+			var next string
+			if drift == "default" {
+				org := keepOrganization(t, c)
+				next = builtinProfileID(t, c, "compact")
+				if next == *org.DefaultMessageProfileId {
+					next = builtinProfileID(t, c, "detailed")
+				}
+			}
+			helperresource.Test(t, helperresource.TestCase{
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				Steps: []helperresource.TestStep{
+					{Config: operationsProfileConfig(name, ""), Check: captureID(messageProfileResource, &profile)},
+					{Config: acctest.ProviderConfig, ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{
+						plancheck.ExpectResourceAction(messageProfileResource, plancheck.ResourceActionDestroy),
+						changeBetweenPlanAndApply(func() {
+							obj, status := objectJSON(t, c, "message-profiles", profile)
+							if status != http.StatusOK {
+								t.Fatalf("read profile before drift: %d", status)
+							}
+							etag = obj["etag"].(string)
+							audit = latestProfileAudit(t, c, profile)
+							if drift == "default" {
+								changeOrganization(t, c, func(in *gen.OrganizationInput) { in.DefaultMessageProfileId = &next })
+								return
+							}
+							route = createRoute(t, c, name)
+							changeRoute(t, c, route, func(in map[string]any) { in["message_profile"] = map[string]any{"profile_id": profile} })
+							_, routeTag = readRoute(t, c, route)
+						}),
+					}}, ExpectError: spaced("Muster answered 409")},
+					{PreConfig: func() {
+						obj, status := objectJSON(t, c, "message-profiles", profile)
+						if status != http.StatusOK || obj["etag"] != etag || obj["managed_by"] != "terraform" || latestProfileAudit(t, c, profile) != audit {
+							t.Fatal("stale destroy changed the profile")
+						}
+						if route != "" {
+							got, tag := readRoute(t, c, route)
+							if tag != routeTag || got["message_profile"].(map[string]any)["profile_id"] != profile {
+								t.Fatal("stale destroy changed the new dependent Route")
+							}
+							changeRoute(t, c, route, func(in map[string]any) { in["message_profile"] = map[string]any{"profile_id": nil} })
+						}
+					}, Config: acctest.ProviderConfig},
+				},
+			})
+		})
+	}
+}
+
+func TestAccMessageProfileBulkDestroy(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	first := createRoute(t, c, name+"-first")
+	second := createRoute(t, c, name+"-second")
+	target := builtinProfileID(t, c, "compact")
+	var id string
+	cfg := strings.Replace(operationsProfileConfig(name, ""), "  document = {", fmt.Sprintf(`  replacements = [
+    { route_id = %q, inherit = true },
+    { route_id = %q, profile_id = %q }
+  ]
+  document = {`, first, second, target), 1)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: cfg, Check: captureID(messageProfileResource, &id)},
+			{PreConfig: func() {
+				for _, route := range []string{first, second} {
+					changeRoute(t, c, route, func(in map[string]any) {
+						in["message_profile"] = map[string]any{"profile_id": id}
+						in["managed_by"] = "other"
+					})
+				}
+			}, Config: acctest.ProviderConfig, Check: func(*terraform.State) error {
+				if _, status := objectJSON(t, c, "message-profiles", id); status != http.StatusNotFound {
+					return fmt.Errorf("profile survived deletion: %d", status)
+				}
+				for route, want := range map[string]any{first: nil, second: target} {
+					got, _ := readRoute(t, c, route)
+					if got["message_profile"].(map[string]any)["profile_id"] != want || got["managed_by"] != "other" {
+						return fmt.Errorf("incorrect assignment or mark on %s", route)
+					}
+				}
+				return nil
+			}},
+		},
+	})
+}

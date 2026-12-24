@@ -26,6 +26,16 @@ When it is configured, the provider reads Muster's version from the System statu
 - a version that is not a plain release `X.Y.Z`, such as a development build `0.0.0-dev`, a pre-release, or a build
   with a suffix such as `0.2.1-5-gabc1234`, cannot be compared: the provider goes on with a warning.
 
+### Message profiles
+
+The general minimum remains 0.2.0. The Message profile resource, built-in lookup and presentation attributes
+need a server with an active Message profile API. The provider reads upgrade status with `system-status:read`.
+An older API, an unfinished upgrade and a denied request produce separate diagnostics. Leave the new attributes
+out when managing earlier installations. The complete example uses Message profiles.
+
+Read [Upgrading Muster](https://registry.terraform.io/providers/muster-io/muster/latest/docs/guides/upgrading-muster)
+before adopting existing settings or changing a profile assignment.
+
 ## Terraform and OpenTofu
 
 The provider is `muster-io/muster` in the Terraform Registry and in the OpenTofu Registry, so the same

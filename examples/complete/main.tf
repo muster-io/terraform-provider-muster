@@ -278,6 +278,30 @@ resource "muster_link_rule" "metrics" {
   url_template = "https://grafana.example.org/explore?ds={{ lookup \"${muster_lookup_table.datasources.name}\" .Labels.env \"datasource_uid\" }}"
 }
 
+# Profiles require a server with active Message profiles. Keep the Organization
+# in place while reviewing and destroying the custom profile.
+data "muster_message_profile_builtin" "compact" {
+  system_key = "compact"
+}
+
+resource "muster_message_profile" "operations" {
+  depends_on = [muster_organization.this]
+
+  name = "Operations"
+  document = {
+    blocks = [
+      { id = "MB000000000001", kind = "heading", settings = jsonencode({ show_number = true }) },
+      { id = "MB000000000002", kind = "alerts", settings = jsonencode({ format = "b", limit = 5 }) }
+    ]
+    profile_channels = {
+      telegram = {
+        changes = [{ id = "MB000000000002", settings = jsonencode({ limit = 2 }) }]
+      }
+    }
+    thread = jsonencode({ limit = 3 })
+  }
+}
+
 # Two Routes, the Default route and their order.
 
 resource "muster_route" "payments" {
@@ -289,6 +313,7 @@ resource "muster_route" "payments" {
   chain_entries       = [{ chain_id = muster_escalation_chain.payments.id, severity_condition = "critical" }]
   deliver_to_teams    = true
   owning_team_id      = muster_team.payments.id
+  message_profile     = { profile_id = data.muster_message_profile_builtin.compact.id }
 
   # The policy fields left out take the values of the profile: Ack timeouts and Reminders on.
   profile = "paging"

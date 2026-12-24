@@ -2,6 +2,16 @@
 
 package gen
 
+// AccountLinkDirectMessagesReasonValues returns the values of AccountLinkDirectMessagesReason, sorted.
+func AccountLinkDirectMessagesReasonValues() []string {
+	return []string{"account_unavailable", "bot_blocked", "bridge_no_direct_messages", "connection_deleted", "direct_messages_disabled", "direct_messages_not_accepted"}
+}
+
+// AccountLinkDirectMessagesStateValues returns the values of AccountLinkDirectMessagesState, sorted.
+func AccountLinkDirectMessagesStateValues() []string {
+	return []string{"available", "unreachable", "unsupported"}
+}
+
 // ActorKindValues returns the values of ActorKind, sorted.
 func ActorKindValues() []string {
 	return []string{"service_account", "system", "user"}
@@ -10,6 +20,11 @@ func ActorKindValues() []string {
 // ActorRefKindValues returns the values of ActorRefKind, sorted.
 func ActorRefKindValues() []string {
 	return []string{"service_account", "user"}
+}
+
+// AgAttachedValues returns the values of AgAttached, sorted.
+func AgAttachedValues() []string {
+	return []string{"any", "none", "only"}
 }
 
 // AgSortValues returns the values of AgSort, sorted.
@@ -29,7 +44,7 @@ func AlertGroupNoticeKindValues() []string {
 
 // AlertGroupStatisticsGroupByValues returns the values of AlertGroupStatisticsGroupBy, sorted.
 func AlertGroupStatisticsGroupByValues() []string {
-	return []string{"integration", "route", "team"}
+	return []string{"all", "integration", "route", "team"}
 }
 
 // AlertGroupStatusValues returns the values of AlertGroupStatus, sorted.
@@ -129,7 +144,7 @@ func BridgeInfoUserLookupValues() []string {
 
 // BulkCommandRequestCommandValues returns the values of BulkCommandRequestCommand, sorted.
 func BulkCommandRequestCommandValues() []string {
-	return []string{"acknowledge", "resolve", "snooze", "unsnooze"}
+	return []string{"acknowledge", "attach", "resolve", "snooze", "unsnooze"}
 }
 
 // BulkOutcomeValues returns the values of BulkOutcome, sorted.
@@ -142,9 +157,39 @@ func ButtonSetItemButtonValues() []string {
 	return []string{"acknowledge", "resolve", "snooze", "snooze_preset"}
 }
 
+// ChainPlayEntryActionValues returns the values of ChainPlayEntryAction, sorted.
+func ChainPlayEntryActionValues() []string {
+	return []string{"<nil>", "call", "direct_message", "mention"}
+}
+
+// ChainPlayEntryKindValues returns the values of ChainPlayEntryKind, sorted.
+func ChainPlayEntryKindValues() []string {
+	return []string{"call", "direct_message", "not_reached", "page", "repeats", "rule_action", "skipped", "webhook"}
+}
+
+// ChainPlayOriginKindValues returns the values of ChainPlayOriginKind, sorted.
+func ChainPlayOriginKindValues() []string {
+	return []string{"route", "team"}
+}
+
+// ChainPlayReasonValues returns the values of ChainPlayReason, sorted.
+func ChainPlayReasonValues() []string {
+	return []string{"<nil>", "account_link_deleted", "connection_deleted", "destination_deleted", "direct_messages_disabled", "disabled", "gateway_deleted", "no_account_link", "no_confirmed_contact", "no_mention_possible", "no_root_message", "not_delivered", "outside_working_hours", "schedule_gap", "severity", "viewer", "webhook_events_required"}
+}
+
+// ChainPlayTargetEveryoneValues returns the values of ChainPlayTargetEveryone, sorted.
+func ChainPlayTargetEveryoneValues() []string {
+	return []string{"<nil>", "all", "channel", "everyone", "here"}
+}
+
+// ChainPlayTargetKindValues returns the values of ChainPlayTargetKind, sorted.
+func ChainPlayTargetKindValues() []string {
+	return []string{"everyone", "on_call", "people", "team"}
+}
+
 // CommandNameValues returns the values of CommandName, sorted.
 func CommandNameValues() []string {
-	return []string{"acknowledge", "add_note", "resolve", "snooze", "still_on_it", "unacknowledge", "unresolve", "unsnooze"}
+	return []string{"acknowledge", "add_note", "attach", "detach", "resolve", "snooze", "still_on_it", "unacknowledge", "unresolve", "unsnooze"}
 }
 
 // CommandOutcomeValues returns the values of CommandOutcome, sorted.
@@ -212,6 +257,11 @@ func DestinationPreviewItemNameValues() []string {
 	return []string{"create", "event", "message", "open_thread", "reply_in_thread", "update"}
 }
 
+// DestinationTestPressActionValues returns the values of DestinationTestPressAction, sorted.
+func DestinationTestPressActionValues() []string {
+	return []string{"acknowledge", "resolve", "snooze", "still_on_it", "unacknowledge", "unsnooze"}
+}
+
 // DestinationTypeValues returns the values of DestinationType, sorted.
 func DestinationTypeValues() []string {
 	return []string{"bridge", "mattermost", "slack", "telegram", "webhook"}
@@ -222,18 +272,33 @@ func DestinationWarningKindValues() []string {
 	return []string{"literal_credential", "previous_signing_secret_active"}
 }
 
+// DirectUnreachableReasonValues returns the values of DirectUnreachableReason, sorted.
+func DirectUnreachableReasonValues() []string {
+	return []string{"account_unavailable", "bot_blocked", "direct_messages_not_accepted"}
+}
+
 // EscalationChainWarningKindValues returns the values of EscalationChainWarningKind, sorted.
 func EscalationChainWarningKindValues() []string {
 	return []string{"destination_deleted", "everyone_unsupported", "gateway_deleted", "pages_nobody", "team_deleted"}
 }
 
+// EscalationRunPageDirectEditValues returns the values of EscalationRunPageDirectEdit, sorted.
+func EscalationRunPageDirectEditValues() []string {
+	return []string{"<nil>", "edited", "failed"}
+}
+
 // EscalationRunPageKindValues returns the values of EscalationRunPageKind, sorted.
 func EscalationRunPageKindValues() []string {
-	return []string{"call", "mention"}
+	return []string{"call", "direct_message", "mention"}
 }
 
 // EscalationRunPageOutcomeValues returns the values of EscalationRunPageOutcome, sorted.
 func EscalationRunPageOutcomeValues() []string {
+	return []string{"delivered", "not_delivered", "pending"}
+}
+
+// EscalationRunPagePersonOutcomeValues returns the values of EscalationRunPagePersonOutcome, sorted.
+func EscalationRunPagePersonOutcomeValues() []string {
 	return []string{"delivered", "not_delivered", "pending"}
 }
 
@@ -259,7 +324,7 @@ func EscalationRunStopCommandValues() []string {
 
 // EscalationSkipReasonValues returns the values of EscalationSkipReason, sorted.
 func EscalationSkipReasonValues() []string {
-	return []string{"<nil>", "destination_deleted", "disabled", "gateway_deleted", "no_confirmed_contact", "no_mention_possible", "outside_working_hours", "schedule_gap", "severity", "viewer", "webhook_events_required"}
+	return []string{"<nil>", "account_link_deleted", "connection_deleted", "destination_deleted", "direct_messages_disabled", "disabled", "gateway_deleted", "no_confirmed_contact", "no_mention_possible", "outside_working_hours", "schedule_gap", "severity", "viewer", "webhook_events_required"}
 }
 
 // EscalationStepCallTargetValues returns the values of EscalationStepCallTarget, sorted.
@@ -287,9 +352,14 @@ func EscalationStepKindValues() []string {
 	return []string{"call", "page_on_call", "page_people", "page_team", "repeat", "wait", "webhook"}
 }
 
+// GetAlertGroupCountsParamsAttachedValues returns the values of GetAlertGroupCountsParamsAttached, sorted.
+func GetAlertGroupCountsParamsAttachedValues() []string {
+	return []string{"any", "none", "only"}
+}
+
 // GetAlertGroupStatisticsParamsGroupByValues returns the values of GetAlertGroupStatisticsParamsGroupBy, sorted.
 func GetAlertGroupStatisticsParamsGroupByValues() []string {
-	return []string{"integration", "route", "team"}
+	return []string{"all", "integration", "route", "team"}
 }
 
 // GetAlertGroupTimelineParamsOrderValues returns the values of GetAlertGroupTimelineParamsOrder, sorted.
@@ -315,6 +385,11 @@ func HeartbeatStateValues() []string {
 // HintEventTypeValues returns the values of HintEventType, sorted.
 func HintEventTypeValues() []string {
 	return []string{"account-links", "alert-group", "alert-groups", "connection", "destination", "escalation-chain", "integration", "organization", "route", "schedule", "system-notices", "system-status", "team"}
+}
+
+// ImpactedRouteEffectValues returns the values of ImpactedRouteEffect, sorted.
+func ImpactedRouteEffectValues() []string {
+	return []string{"follow", "needs_replacement", "owner", "pin", "remove_block", "replace", "reset", "unchanged"}
 }
 
 // InUseRefTypeValues returns the values of InUseRefType, sorted.
@@ -359,7 +434,7 @@ func LanguageValues() []string {
 
 // LifecycleEventValues returns the values of LifecycleEvent, sorted.
 func LifecycleEventValues() []string {
-	return []string{"ack_timeout", "acknowledged", "alert_continued", "alert_replaced", "alert_resolved", "alerts_added", "annotations_changed", "assignees_changed", "auto_unacknowledged", "created", "destination_joined", "escalation_step_skipped", "escalation_webhook", "moved_to_default_route", "note_added", "notices_missed", "page_not_delivered", "paged", "reminder", "reminder_answered", "reopened", "resolved", "severity_raised", "snooze_ended", "snoozed", "takeover", "team_joined", "unacknowledged", "unclaimed", "unknown_team_value", "unresolved", "unsnoozed", "urgency_raised"}
+	return []string{"ack_timeout", "acknowledged", "alert_continued", "alert_group_attached", "alert_group_detached", "alert_replaced", "alert_resolved", "alerts_added", "annotations_changed", "assignees_changed", "attached", "auto_unacknowledged", "created", "destination_joined", "detached", "escalation_step_skipped", "escalation_webhook", "maintenance_ended", "maintenance_started", "moved_to_default_route", "note_added", "notices_missed", "page_not_delivered", "paged", "reminder", "reminder_answered", "reopened", "resolved", "severity_raised", "snooze_ended", "snoozed", "status_followed", "takeover", "team_joined", "unacknowledged", "unclaimed", "unknown_team_value", "unresolved", "unsnoozed", "urgency_raised"}
 }
 
 // LinkHandleKindValues returns the values of LinkHandleKind, sorted.
@@ -377,9 +452,19 @@ func LinkableConnectionLinkMethodsValues() []string {
 	return []string{"code", "token"}
 }
 
+// ListAlertGroupsParamsAttachedValues returns the values of ListAlertGroupsParamsAttached, sorted.
+func ListAlertGroupsParamsAttachedValues() []string {
+	return []string{"any", "none", "only"}
+}
+
 // ListAlertGroupsParamsSortValues returns the values of ListAlertGroupsParamsSort, sorted.
 func ListAlertGroupsParamsSortValues() []string {
 	return []string{"-last_changed_at", "-started_at", "last_changed_at", "started_at"}
+}
+
+// ListDestinationChainPlayOffersParamsSourceKindValues returns the values of ListDestinationChainPlayOffersParamsSourceKind, sorted.
+func ListDestinationChainPlayOffersParamsSourceKindValues() []string {
+	return []string{"alert_group", "example"}
 }
 
 // ListIntegrationAlertsParamsSortValues returns the values of ListIntegrationAlertsParamsSort, sorted.
@@ -395,6 +480,21 @@ func ListRequestLogParamsStatusClassValues() []string {
 // LoudnessValues returns the values of Loudness, sorted.
 func LoudnessValues() []string {
 	return []string{"loud", "quiet"}
+}
+
+// MaintenanceEndedCauseValues returns the values of MaintenanceEndedCause, sorted.
+func MaintenanceEndedCauseValues() []string {
+	return []string{"<nil>", "attached", "detached", "integration_joined", "moved", "team_joined", "urgent", "window_changed", "window_closed", "window_deleted", "window_ended"}
+}
+
+// MaintenanceObjectTypeValues returns the values of MaintenanceObjectType, sorted.
+func MaintenanceObjectTypeValues() []string {
+	return []string{"integration", "route", "team"}
+}
+
+// MaintenanceWindowStateValues returns the values of MaintenanceWindowState, sorted.
+func MaintenanceWindowStateValues() []string {
+	return []string{"active", "ended", "planned"}
 }
 
 // MatcherOpValues returns the values of MatcherOp, sorted.
@@ -487,6 +587,26 @@ func MessageLayoutStatusKeyValues() []string {
 	return []string{"acknowledged", "firing", "resolved", "snoozed"}
 }
 
+// MessageProfileDraftChannelValues returns the values of MessageProfileDraftChannel, sorted.
+func MessageProfileDraftChannelValues() []string {
+	return []string{"bridge", "mattermost", "slack", "telegram"}
+}
+
+// MessageProfilePreviewFormatValues returns the values of MessageProfilePreviewFormat, sorted.
+func MessageProfilePreviewFormatValues() []string {
+	return []string{"commonmark", "html", "markdown", "mrkdwn"}
+}
+
+// MessageProfilePreviewSampleValues returns the values of MessageProfilePreviewSample, sorted.
+func MessageProfilePreviewSampleValues() []string {
+	return []string{"alert_group", "example", "stored_snapshot"}
+}
+
+// MessageProfileUpgradeStatusPhaseValues returns the values of MessageProfileUpgradeStatusPhase, sorted.
+func MessageProfileUpgradeStatusPhaseValues() []string {
+	return []string{"active", "backfill"}
+}
+
 // MessengerValues returns the values of Messenger, sorted.
 func MessengerValues() []string {
 	return []string{"bridge", "mattermost", "slack", "telegram"}
@@ -514,12 +634,12 @@ func NotPageableReasonValues() []string {
 
 // NotificationRuleActionKindValues returns the values of NotificationRuleActionKind, sorted.
 func NotificationRuleActionKindValues() []string {
-	return []string{"call", "mention", "wait"}
+	return []string{"call", "direct_message", "mention", "wait"}
 }
 
 // NotificationRuleUnavailableReasonValues returns the values of NotificationRuleUnavailableReason, sorted.
 func NotificationRuleUnavailableReasonValues() []string {
-	return []string{"gateway_deleted", "no_confirmed_contact"}
+	return []string{"account_link_deleted", "bridge_no_direct_messages", "connection_deleted", "direct_messages_disabled", "gateway_deleted", "no_confirmed_contact"}
 }
 
 // NotificationRulesStateValues returns the values of NotificationRulesState, sorted.
@@ -577,9 +697,14 @@ func NullableResolveReasonValues() []string {
 	return []string{"<nil>", "gone", "integration_deleted", "resolved", "stale"}
 }
 
+// NullableSeverityConditionValues returns the values of NullableSeverityCondition, sorted.
+func NullableSeverityConditionValues() []string {
+	return []string{"<nil>", "any", "below_critical", "critical"}
+}
+
 // NullableStatusChangeReasonValues returns the values of NullableStatusChangeReason, sorted.
 func NullableStatusChangeReasonValues() []string {
-	return []string{"<nil>", "gone", "integration_deleted", "minimum_severity", "owner_deleted", "owner_disabled", "reminders_unanswered", "resolved", "stale"}
+	return []string{"<nil>", "gone", "integration_deleted", "minimum_severity", "new_alerts", "owner_deleted", "owner_disabled", "reminders_unanswered", "resolved", "snooze_ended", "stale", "urgency_raised"}
 }
 
 // NullableTestStepErrorCodeValues returns the values of NullableTestStepErrorCode, sorted.
@@ -619,17 +744,42 @@ func PageImportanceValues() []string {
 
 // PageNotDeliveredReasonValues returns the values of PageNotDeliveredReason, sorted.
 func PageNotDeliveredReasonValues() []string {
-	return []string{"<nil>", "call_budget_used", "call_refused", "call_unknown", "gateway_broken", "gateway_deleted", "no_account_link", "no_confirmed_contact", "no_root_message", "not_delivered"}
+	return []string{"<nil>", "account_link_deleted", "account_unavailable", "bot_blocked", "call_budget_used", "call_refused", "call_unknown", "connection_deleted", "direct_budget_used", "direct_messages_disabled", "direct_messages_not_accepted", "direct_refused", "direct_unknown", "gateway_broken", "gateway_deleted", "no_account_link", "no_confirmed_contact", "no_root_message", "not_delivered"}
 }
 
 // PermissionValues returns the values of Permission, sorted.
 func PermissionValues() []string {
-	return []string{"alert-groups:acknowledge", "alert-groups:note", "alert-groups:read", "alert-groups:resolve", "alert-groups:snooze", "alerts:read", "audit-log:read", "connections:read", "connections:write", "destinations:read", "destinations:test", "destinations:write", "escalation-chains:read", "escalation-chains:write", "integrations:read", "integrations:write", "link-rules:read", "link-rules:write", "lookup-tables:read", "lookup-tables:write", "oidc:read", "oidc:write", "organization:read", "organization:write", "routes:read", "routes:write", "schedule-overrides:write", "schedules:read", "schedules:write", "service-accounts:read", "service-accounts:write", "stored-snapshots:read", "system-status:read", "teams:read", "teams:write", "templates:preview", "users:read", "users:write"}
+	return []string{"alert-groups:acknowledge", "alert-groups:attach", "alert-groups:note", "alert-groups:read", "alert-groups:resolve", "alert-groups:snooze", "alerts:read", "audit-log:read", "connections:read", "connections:write", "destinations:read", "destinations:test", "destinations:write", "escalation-chains:read", "escalation-chains:write", "integrations:read", "integrations:write", "link-rules:read", "link-rules:write", "lookup-tables:read", "lookup-tables:write", "maintenance:read", "maintenance:write", "message-profiles:read", "message-profiles:write", "oidc:read", "oidc:write", "organization:read", "organization:write", "routes:read", "routes:write", "schedule-overrides:write", "schedules:read", "schedules:write", "service-accounts:read", "service-accounts:write", "stored-snapshots:read", "system-status:read", "teams:read", "teams:write", "templates:preview", "users:read", "users:write"}
 }
 
 // ProblemGatewayClassValues returns the values of ProblemGatewayClass, sorted.
 func ProblemGatewayClassValues() []string {
 	return []string{"forbidden", "gone", "invalid", "rate_limited", "transient"}
+}
+
+// ProfileChangeActionValues returns the values of ProfileChangeAction, sorted.
+func ProfileChangeActionValues() []string {
+	return []string{"assign_route", "change_default", "change_route_owner", "delete_block", "delete_profile", "transfer_profile"}
+}
+
+// ProfileLayerValues returns the values of ProfileLayer, sorted.
+func ProfileLayerValues() []string {
+	return []string{"profile", "profile_channel", "route", "route_channel"}
+}
+
+// ProfileLinkBlockPlacementValues returns the values of ProfileLinkBlockPlacement, sorted.
+func ProfileLinkBlockPlacementValues() []string {
+	return []string{"beside_alert", "label", "shared"}
+}
+
+// ProfileLinkKindValues returns the values of ProfileLinkKind, sorted.
+func ProfileLinkKindValues() []string {
+	return []string{"dashboard", "link_rule", "runbook", "source"}
+}
+
+// ProfilePreviewSectionStatusValues returns the values of ProfilePreviewSectionStatus, sorted.
+func ProfilePreviewSectionStatusValues() []string {
+	return []string{"empty", "hidden", "rendered", "unavailable"}
 }
 
 // ProxyTypeValues returns the values of ProxyType, sorted.
@@ -667,6 +817,16 @@ func RoleNameValues() []string {
 	return []string{"admin", "responder", "viewer"}
 }
 
+// RouteMessageLayoutBlockValues returns the values of RouteMessageLayoutBlock, sorted.
+func RouteMessageLayoutBlockValues() []string {
+	return []string{"alerts", "fields", "labels", "text"}
+}
+
+// RouteMessageLayoutFieldNameValues returns the values of RouteMessageLayoutFieldName, sorted.
+func RouteMessageLayoutFieldNameValues() []string {
+	return []string{"firing_total", "label", "route", "severity", "started", "teams"}
+}
+
 // RouteProfileIdValues returns the values of RouteProfileId, sorted.
 func RouteProfileIdValues() []string {
 	return []string{"informational", "paging"}
@@ -684,7 +844,7 @@ func ScheduleGapAlertValues() []string {
 
 // ScheduleWarningKindValues returns the values of ScheduleWarningKind, sorted.
 func ScheduleWarningKindValues() []string {
-	return []string{"disabled", "gap", "not_in_team", "unreachable", "viewer"}
+	return []string{"direct_unreachable", "disabled", "gap", "not_in_team", "unreachable", "viewer"}
 }
 
 // ServiceAccountStatusValues returns the values of ServiceAccountStatus, sorted.
@@ -842,6 +1002,11 @@ func TemplateKindValues() []string {
 	return []string{"ack_timeout_notice", "line", "link_rule", "root_message", "webhook_request"}
 }
 
+// TemplatePreviewCutBlocksValues returns the values of TemplatePreviewCutBlocks, sorted.
+func TemplatePreviewCutBlocksValues() []string {
+	return []string{"alerts", "body", "description", "labels", "summary"}
+}
+
 // TemplatePreviewRequestFormatValues returns the values of TemplatePreviewRequestFormat, sorted.
 func TemplatePreviewRequestFormatValues() []string {
 	return []string{"<nil>", "commonmark", "html", "markdown", "mrkdwn"}
@@ -857,6 +1022,21 @@ func TemplatePreviewResultSampleValues() []string {
 	return []string{"<nil>", "alert_group", "example", "stored_snapshot"}
 }
 
+// TestMessageButtonMessageValues returns the values of TestMessageButtonMessage, sorted.
+func TestMessageButtonMessageValues() []string {
+	return []string{"reply", "root"}
+}
+
+// TestRunRequestNameValues returns the values of TestRunRequestName, sorted.
+func TestRunRequestNameValues() []string {
+	return []string{"create", "event", "message", "open_thread", "pointer_reply", "press", "reply_in_thread", "update"}
+}
+
+// TestRunStepNameValues returns the values of TestRunStepName, sorted.
+func TestRunStepNameValues() []string {
+	return []string{"acknowledge", "created", "new_alert", "reminder", "resolve", "snooze", "takeover", "unresolve"}
+}
+
 // TestSourceKindValues returns the values of TestSourceKind, sorted.
 func TestSourceKindValues() []string {
 	return []string{"alert_group", "example"}
@@ -865,6 +1045,11 @@ func TestSourceKindValues() []string {
 // TestStepNameValues returns the values of TestStepName, sorted.
 func TestStepNameValues() []string {
 	return []string{"create", "event", "message", "press"}
+}
+
+// ThemeValues returns the values of Theme, sorted.
+func ThemeValues() []string {
+	return []string{"dark", "light", "system"}
 }
 
 // TimelineAlertsEntryKindValues returns the values of TimelineAlertsEntryKind, sorted.
@@ -880,6 +1065,16 @@ func TimelineDeliveryEntryKindValues() []string {
 // TimelineEscalationEntryKindValues returns the values of TimelineEscalationEntryKind, sorted.
 func TimelineEscalationEntryKindValues() []string {
 	return []string{"escalation"}
+}
+
+// TimelineEscalationEntryOutcomeValues returns the values of TimelineEscalationEntryOutcome, sorted.
+func TimelineEscalationEntryOutcomeValues() []string {
+	return []string{"delivered", "not_delivered", "pending"}
+}
+
+// TimelineEscalationEntryPageKindValues returns the values of TimelineEscalationEntryPageKind, sorted.
+func TimelineEscalationEntryPageKindValues() []string {
+	return []string{"direct_message"}
 }
 
 // TimelineKindValues returns the values of TimelineKind, sorted.
@@ -904,7 +1099,7 @@ func TimelineSystemEntryKindValues() []string {
 
 // TimelineSystemEntrySystemEventValues returns the values of TimelineSystemEntrySystemEvent, sorted.
 func TimelineSystemEntrySystemEventValues() []string {
-	return []string{"destination_joined", "fallback_template_used", "moved_to_default_route", "muster_unavailable", "template_value_missing", "unknown_team_value"}
+	return []string{"alert_group_attached", "alert_group_detached", "destination_joined", "fallback_template_used", "maintenance_ended", "maintenance_started", "moved_to_default_route", "muster_unavailable", "template_value_missing", "unknown_team_value"}
 }
 
 // TimelineTimersEntryKindValues returns the values of TimelineTimersEntryKind, sorted.
@@ -969,7 +1164,12 @@ func WebhookDestinationTypeValues() []string {
 
 // WebhookEventNameValues returns the values of WebhookEventName, sorted.
 func WebhookEventNameValues() []string {
-	return []string{"ack_timeout", "acknowledged", "alert_continued", "alert_replaced", "alert_resolved", "alerts_added", "annotations_changed", "assignees_changed", "auto_unacknowledged", "created", "destination_joined", "escalation_step_skipped", "escalation_webhook", "moved_to_default_route", "note_added", "notices_missed", "page_not_delivered", "paged", "reminder", "reminder_answered", "reopened", "resolved", "severity_raised", "snooze_ended", "snoozed", "takeover", "team_joined", "test", "unacknowledged", "unclaimed", "unknown_team_value", "unresolved", "unsnoozed", "urgency_raised"}
+	return []string{"ack_timeout", "acknowledged", "alert_continued", "alert_group_attached", "alert_group_detached", "alert_replaced", "alert_resolved", "alerts_added", "annotations_changed", "assignees_changed", "attached", "auto_unacknowledged", "created", "destination_joined", "detached", "escalation_step_skipped", "escalation_webhook", "maintenance_ended", "maintenance_started", "moved_to_default_route", "note_added", "notices_missed", "page_not_delivered", "paged", "reminder", "reminder_answered", "reopened", "resolved", "severity_raised", "snooze_ended", "snoozed", "status_followed", "takeover", "team_joined", "test", "unacknowledged", "unclaimed", "unknown_team_value", "unresolved", "unsnoozed", "urgency_raised"}
+}
+
+// WebhookMentionTargetTokenValues returns the values of WebhookMentionTargetToken, sorted.
+func WebhookMentionTargetTokenValues() []string {
+	return []string{"all", "channel", "everyone", "here"}
 }
 
 // WebhookMentionTargetTypeValues returns the values of WebhookMentionTargetType, sorted.
@@ -980,4 +1180,19 @@ func WebhookMentionTargetTypeValues() []string {
 // WeekdayValues returns the values of Weekday, sorted.
 func WeekdayValues() []string {
 	return []string{"friday", "monday", "saturday", "sunday", "thursday", "tuesday", "wednesday"}
+}
+
+// WithheldReasonValues returns the values of WithheldReason, sorted.
+func WithheldReasonValues() []string {
+	return []string{"resolved_in_maintenance"}
+}
+
+// WouldMentionKindValues returns the values of WouldMentionKind, sorted.
+func WouldMentionKindValues() []string {
+	return []string{"everyone", "group", "on_call", "owner", "previous_owner", "team", "user"}
+}
+
+// WouldMentionReasonValues returns the values of WouldMentionReason, sorted.
+func WouldMentionReasonValues() []string {
+	return []string{"<nil>", "deleted", "example_person", "mention_unavailable", "no_account_link", "no_on_call", "no_team_mention", "no_teams", "not_in_discussion_group"}
 }

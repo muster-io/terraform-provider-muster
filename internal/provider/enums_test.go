@@ -157,6 +157,8 @@ var requestBodies = []reflect.Type{
 	reflect.TypeFor[gen.OrganizationInput](), reflect.TypeFor[gen.OutboundPolicy](), reflect.TypeFor[gen.RouteOrder](),
 	reflect.TypeFor[gen.RouteInput](), reflect.TypeFor[gen.ScheduleInput](), reflect.TypeFor[gen.TeamInput](),
 	reflect.TypeFor[gen.TeamUserAdd](),
+	reflect.TypeFor[gen.CreateMessageProfileInput](), reflect.TypeFor[gen.UpdateMessageProfileInput](),
+	reflect.TypeFor[gen.ProfileChange](), reflect.TypeFor[gen.ConfirmedProfileChange](),
 }
 
 // requestEnumsNotOffered are the enumerations of the request bodies that no attribute is sent as, with the reason.
@@ -164,6 +166,16 @@ func requestEnumsNotOffered() map[string]string {
 	out := map[string]string{
 		"OrganizationInput.notification_rules.normal[].unavailable_reason":    "set in reads only",
 		"OrganizationInput.notification_rules.important[].unavailable_reason": "set in reads only",
+		"ProfileChange.action":                     "derived from the resource change and checked against its impact",
+		"ConfirmedProfileChange.change.action":     "replayed from the exact analyzed change",
+		"RouteInput.message_layout.order[]":        "the legacy layout projection is never sent by the provider",
+		"RouteInput.message_layout.fields[].field": "the legacy layout projection is never sent by the provider",
+		"RouteInput.policy.loud_events[]":          "the provider preserves the server's Loud and Quiet choices",
+	}
+	for _, rule := range []string{"important", "normal"} {
+		for _, field := range []string{"connection.type", "direct_messages.reason", "direct_messages.state", "messenger"} {
+			out["OrganizationInput.notification_rules."+rule+"[].account_link."+field] = "Account link details appear only in reads"
+		}
 	}
 	for _, input := range []string{"MattermostConnectionInput", "SlackConnectionInput", "TelegramConnectionInput",
 		"BridgeConnectionInput", "MattermostDestinationInput", "SlackDestinationInput", "TelegramDestinationInput",

@@ -31,6 +31,9 @@ import (
 // routeSettings are the attributes of a Route that muster_route and muster_default_route share; muster_route adds
 // its name, its Matchers and its profile.
 type routeSettings struct {
+	ManagedBy          types.String `tfsdk:"managed_by"`
+	Review             types.String `tfsdk:"profile_change_id"`
+	MessageProfile     types.Object `tfsdk:"message_profile"`
 	ID                 types.String `tfsdk:"id"`
 	ETag               types.String `tfsdk:"etag"`
 	Description        types.String `tfsdk:"description"`
@@ -182,8 +185,11 @@ func routeAttributes(kept bool) map[string]schema.Attribute {
 	return map[string]schema.Attribute{
 		"id": schema.StringAttribute{Computed: true, MarkdownDescription: "The Route's `public_id`.",
 			PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
-		"etag":        ETagAttribute(),
-		"description": str("The description.", "", "empty"),
+		"etag":              ETagAttribute(),
+		"managed_by":        managedAttribute(),
+		"profile_change_id": reviewAttribute(),
+		"message_profile":   messageProfileAssignmentAttribute(),
+		"description":       str("The description.", "", "empty"),
 		"minimum_severity": OneOf(str("The Minimum severity: the lowest Severity level the Route gives its "+
 			"Alert Groups, `none`, `warning` or `critical`. A change applies at once to the Route's open Alert "+
 			"Groups.", string(gen.MinimumSeverityNone), "`none`"), gen.MinimumSeverityValues()),
@@ -290,6 +296,10 @@ func routePolicyAttributes(kept bool) map[string]schema.Attribute {
 // and a Route of its own labels needs them (requireLabels). An attribute that is unknown passes.
 func validateMessageLabels(ctx context.Context, req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse, requireLabels bool) {
+	assignment := configuredAssignment(ctx, req.Config, &resp.Diagnostics)
+	if fullyKnown(ctx, assignment) {
+		assignmentInput(assignment, &resp.Diagnostics)
+	}
 	var own types.Bool
 	var labels types.List
 	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("own_message_labels"), &own)...)
@@ -582,7 +592,7 @@ func (m routePolicyModel) applyTo(ctx context.Context, p *gen.RoutePolicy, diags
 
 // routeSettingsOf is the state of the Route r as read, with its etag: the labels in the message only when they are
 // the Route's own, since the computed ones follow the Organization's settings.
-func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, diags *diag.Diagnostics) routeSettings {
+func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, prior routeSettings, diags *diag.Diagnostics) routeSettings {
 	if etag == "" && r.Etag != nil {
 		etag = *r.Etag
 	}
@@ -600,7 +610,9 @@ func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, diags *diag
 		chains = append(chains, routeChainEntryModel{ChainID: types.StringValue(e.ChainId),
 			SeverityCondition: types.StringValue(conditionOf(e.SeverityCondition))})
 	}
-	s := routeSettings{ID: types.StringValue(r.Id), ETag: types.StringValue(etag),
+	s := routeSettings{ManagedBy: nullableStringOf(r.ManagedBy), Review: prior.Review,
+		MessageProfile: assignmentState(ctx, r.MessageProfile, prior.MessageProfile, diags),
+		ID:             types.StringValue(r.Id), ETag: types.StringValue(etag),
 		Description: types.StringValue(description), MinimumSeverity: types.StringValue(string(r.MinimumSeverity)),
 		GroupKey:           listOf(ctx, nil, r.GroupKey, diags),
 		DestinationEntries: setOfObjects(ctx, routeDestinationEntryType, destinations, diags),
@@ -608,6 +620,9 @@ func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, diags *diag
 		DeliverToTeams:     types.BoolValue(r.DeliverToTeams), RunTeamChains: types.BoolValue(r.RunTeamChains),
 		OwningTeamID: stringOf(owningTeamOf(r)), OwnMessageLabels: types.BoolValue(r.OwnMessageLabels),
 		MessageLabels: types.ListNull(types.StringType), Policy: policyState(ctx, r.Policy, diags)}
+	if s.Review.IsUnknown() {
+		s.Review = types.StringNull()
+	}
 	if r.OwnMessageLabels {
 		s.MessageLabels = listOf(ctx, nil, r.MessageLabels, diags)
 	}

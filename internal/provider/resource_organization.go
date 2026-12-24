@@ -36,24 +36,30 @@ func newOrganizationResource() resource.Resource {
 }
 
 type organizationModel struct {
-	ETag                  types.String `tfsdk:"etag"`
-	Name                  types.String `tfsdk:"name"`
-	TimeZone              types.String `tfsdk:"time_zone"`
-	WorkdayStart          types.String `tfsdk:"workday_start"`
-	WorkdayEnd            types.String `tfsdk:"workday_end"`
-	WeekStart             types.String `tfsdk:"week_start"`
-	WorkingDays           types.Set    `tfsdk:"working_days"`
-	Buttons               types.Object `tfsdk:"buttons"`
-	TeamLabel             types.String `tfsdk:"team_label"`
-	SeverityLabel         types.String `tfsdk:"severity_label"`
-	SeverityMapping       types.List   `tfsdk:"severity_mapping"`
-	SeverityStyles        types.List   `tfsdk:"severity_styles"`
-	InstanceLabels        types.List   `tfsdk:"instance_labels"`
-	Retention             types.Object `tfsdk:"retention"`
-	TotpRequired          types.String `tfsdk:"totp_required"`
-	OidcTokenGraceSeconds types.Int64  `tfsdk:"oidc_token_grace_seconds"`
-	NotificationRules     types.Object `tfsdk:"notification_rules"`
-	OutgoingHeartbeat     types.Object `tfsdk:"outgoing_heartbeat"`
+	ManagedBy              types.String `tfsdk:"managed_by"`
+	Review                 types.String `tfsdk:"profile_change_id"`
+	DefaultProfile         types.String `tfsdk:"default_message_profile_id"`
+	ResetRoutes            types.List   `tfsdk:"reset_route_ids"`
+	MessageStatusStyles    types.Object `tfsdk:"message_status_styles"`
+	MessageLabelExclusions types.List   `tfsdk:"message_label_exclusions"`
+	ETag                   types.String `tfsdk:"etag"`
+	Name                   types.String `tfsdk:"name"`
+	TimeZone               types.String `tfsdk:"time_zone"`
+	WorkdayStart           types.String `tfsdk:"workday_start"`
+	WorkdayEnd             types.String `tfsdk:"workday_end"`
+	WeekStart              types.String `tfsdk:"week_start"`
+	WorkingDays            types.Set    `tfsdk:"working_days"`
+	Buttons                types.Object `tfsdk:"buttons"`
+	TeamLabel              types.String `tfsdk:"team_label"`
+	SeverityLabel          types.String `tfsdk:"severity_label"`
+	SeverityMapping        types.List   `tfsdk:"severity_mapping"`
+	SeverityStyles         types.List   `tfsdk:"severity_styles"`
+	InstanceLabels         types.List   `tfsdk:"instance_labels"`
+	Retention              types.Object `tfsdk:"retention"`
+	TotpRequired           types.String `tfsdk:"totp_required"`
+	OidcTokenGraceSeconds  types.Int64  `tfsdk:"oidc_token_grace_seconds"`
+	NotificationRules      types.Object `tfsdk:"notification_rules"`
+	OutgoingHeartbeat      types.Object `tfsdk:"outgoing_heartbeat"`
 }
 
 type buttonsModel struct {
@@ -165,9 +171,15 @@ var organizationSchema = schema.Schema{
 		"destroying the resource changes none of them and only clears their `managed_by` mark. Any import id " +
 		"imports them.",
 	Attributes: map[string]schema.Attribute{
-		"etag":      ETagAttribute(),
-		"name":      keptString("The Organization's name."),
-		"time_zone": keptString("The IANA time zone of the times in messages, such as `Europe/Berlin`."),
+		"etag":                       ETagAttribute(),
+		"managed_by":                 managedAttribute(),
+		"profile_change_id":          reviewAttribute(),
+		"default_message_profile_id": keptString("An Organization or built-in Message profile ID. Review the effects on inheriting Routes before applying a change."),
+		"reset_route_ids":            resetRoutesAttribute(),
+		"message_label_exclusions":   keptStringList("Label names or wildcard patterns to exclude. An empty list clears the exclusions."),
+		"message_status_styles":      messageStatusStylesAttribute(),
+		"name":                       keptString("The Organization's name."),
+		"time_zone":                  keptString("The IANA time zone of the times in messages, such as `Europe/Berlin`."),
 		"workday_start": keptString("The start of the working day, `HH:MM` on the 24-hour clock, at which the " +
 			"Snooze presets end."),
 		"workday_end": keptString("The end of the working day, `HH:MM`, later than `workday_start`."),
@@ -278,7 +290,27 @@ func (r *organizationResource) ValidateConfig(ctx context.Context, req resource.
 
 func (r *organizationResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
 	resp *resource.ModifyPlanResponse) {
-	KeepPlanUnchanged(ctx, req, resp)
+	if req.Plan.Raw.IsNull() || r.client == nil {
+		return
+	}
+	planManagement(ctx, req, resp)
+	var cfg, prior organizationModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	if resp.Diagnostics.HasError() || !r.presentationReady(ctx, cfg, &resp.Diagnostics) || req.State.Raw.IsNull() {
+		return
+	}
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	op := cfg.defaultOperation(ctx, prior.DefaultProfile, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if op.Action != "" {
+		if !onlyProfileChange(req, resp, "default_message_profile_id", "reset_route_ids") {
+			return
+		}
+		reviewProfileChange(ctx, r.client, r.singleton(prior.Name).Object, prior.ETag.ValueString(), op, resp)
+	}
+	planETag(ctx, req, resp)
 }
 
 func (r *organizationResource) Create(ctx context.Context, req resource.CreateRequest,
@@ -299,14 +331,58 @@ func (r *organizationResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
+	var cfg organizationModel
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	op := cfg.defaultOperation(ctx, state.DefaultProfile, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if op.Action != "" {
+		s := r.singleton(state.Name)
+		applyProfileChange(ctx, r.client, s.Object, state.ETag.ValueString(), op, req.Private, &req.Plan, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
+		read, tag, err := s.Get(ctx)
+		if err != nil {
+			resp.Diagnostics.Append(s.Object.ErrorDiagnostics(ctx, "read", err)...)
+			return
+		}
+		m, d := organizationStateOf(ctx, read, tag, plan, false)
+		resp.Diagnostics.Append(d...)
+		if !resp.Diagnostics.HasError() {
+			resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+		}
+		return
+	}
 	r.write(ctx, plan, change{config: req.Config, plan: req.Plan, state: &req.State}, state.ETag.ValueString(),
 		&resp.State, &resp.Diagnostics)
 }
 
 func (r *organizationResource) write(ctx context.Context, plan organizationModel, c change, etag string,
 	state *tfsdk.State, diags *diag.Diagnostics) {
+	var cfg organizationModel
+	diags.Append(c.config.Get(ctx, &cfg)...)
+	if diags.HasError() || !r.presentationReady(ctx, cfg, diags) {
+		return
+	}
+	if c.state == nil && known(cfg.DefaultProfile) {
+		etag = r.adoptionETag(ctx, cfg, diags)
+		if diags.HasError() {
+			return
+		}
+	}
 	written, writtenETag, d := r.singleton(plan.Name).Write(ctx, etag, func(body *gen.OrganizationInput) diag.Diagnostics {
-		return plan.applyTo(ctx, body, c)
+		d := plan.applyTo(ctx, body, c)
+		body.DefaultMessageProfileId = pointerOf[string](cfg.DefaultProfile)
+		if known(cfg.MessageStatusStyles) {
+			body.MessageStatusStyles = &gen.MessageStatusStylesInput{}
+			decodeProfile(cfg.MessageStatusStyles, body.MessageStatusStyles, &d)
+		}
+		if labels, ok := asList[string](ctx, cfg.MessageLabelExclusions, &d); ok {
+			body.MessageLabelExclusions = &labels
+		}
+		return d
 	})
 	diags.Append(d...)
 	if diags.HasError() {
@@ -497,7 +573,11 @@ func organizationStateOf(ctx context.Context, o *gen.Organization, etag string, 
 		days = append(days, string(d))
 	}
 	m := organizationModel{
-		ETag: types.StringValue(etag), Name: types.StringValue(o.Name), TimeZone: types.StringValue(o.TimeZone),
+		ManagedBy: nullableStringOf(o.ManagedBy), Review: prior.Review,
+		DefaultProfile: stringOf(o.DefaultMessageProfileId), ResetRoutes: prior.ResetRoutes,
+		MessageStatusStyles:    profileObject(ctx, nestedType(ctx, sch, path.Root("message_status_styles")), o.MessageStatusStyles, prior.MessageStatusStyles, &diags),
+		MessageLabelExclusions: types.ListNull(types.StringType),
+		ETag:                   types.StringValue(etag), Name: types.StringValue(o.Name), TimeZone: types.StringValue(o.TimeZone),
 		WorkdayStart: types.StringValue(o.WorkdayStart), WorkdayEnd: types.StringValue(o.WorkdayEnd),
 		WeekStart: types.StringValue(string(o.WeekStart)), WorkingDays: setOf(ctx, days, &diags),
 		TeamLabel: types.StringValue(o.TeamLabel), SeverityLabel: types.StringValue(o.SeverityLabel),
@@ -506,6 +586,12 @@ func organizationStateOf(ctx context.Context, o *gen.Organization, etag string, 
 		OidcTokenGraceSeconds: types.Int64Value(int64(o.OidcTokenGraceSeconds)),
 	}
 
+	if m.Review.IsUnknown() {
+		m.Review = types.StringNull()
+	}
+	if o.MessageLabelExclusions != nil {
+		m.MessageLabelExclusions = listOf(ctx, nil, *o.MessageLabelExclusions, &diags)
+	}
 	itemType := nestedType(ctx, sch, path.Root("buttons").AtName("items"))
 	buttons := buttonsModel{All: types.BoolValue(o.Buttons.All), Items: types.ListNull(itemType)}
 	if o.Buttons.Items != nil {
@@ -560,4 +646,67 @@ func organizationStateOf(ctx context.Context, o *gen.Organization, etag string, 
 		m.OutgoingHeartbeat = objectOf(ctx, heartbeatType, read, &diags)
 	}
 	return m, diags
+}
+
+func messageStatusStylesAttribute() schema.SingleNestedAttribute {
+	styles := map[string]schema.Attribute{}
+	for _, name := range []string{"firing", "acknowledged", "snoozed", "resolved", "storm"} {
+		styles[name] = schema.SingleNestedAttribute{Required: true, MarkdownDescription: "The " + name + " style.", Attributes: map[string]schema.Attribute{
+			"color": schema.StringAttribute{Required: true, MarkdownDescription: "A number sign and six hexadecimal digits."},
+			"emoji": schema.StringAttribute{Required: true, MarkdownDescription: "One status emoji."},
+		}}
+	}
+	return keptObject("Colors and emoji for all five message statuses.", styles)
+}
+
+func (r *organizationResource) presentationReady(ctx context.Context, cfg organizationModel, diags *diag.Diagnostics) bool {
+	if !cfg.ResetRoutes.IsNull() && cfg.DefaultProfile.IsNull() {
+		diags.AddAttributeError(path.Root("reset_route_ids"), "Missing replacement default", "Set default_message_profile_id when choosing Routes to reset.")
+		return false
+	}
+	return cfg.DefaultProfile.IsNull() && cfg.MessageStatusStyles.IsNull() && cfg.MessageLabelExclusions.IsNull() || profilesReady(ctx, r.client, diags)
+}
+
+func (m organizationModel) defaultOperation(ctx context.Context, prior types.String, diags *diag.Diagnostics) gen.ProfileChange {
+	var op gen.ProfileChange
+	if m.DefaultProfile.IsNull() || prior.Equal(m.DefaultProfile) {
+		return op
+	}
+	if m.DefaultProfile.IsUnknown() || !fullyKnown(ctx, m.ResetRoutes) {
+		diags.AddError("Unknown Message profile choice", "Resolve the replacement default and Route IDs before saving the plan.")
+		return op
+	}
+	if !known(prior) {
+		diags.AddError("Cannot read the Organization's Message profile", "Check profile read access and run a new plan with refresh.")
+		return op
+	}
+	op.Action, op.DefaultProfileId = gen.ChangeDefault, pointerOf[string](m.DefaultProfile)
+	if ids, ok := asList[string](ctx, m.ResetRoutes, diags); ok {
+		op.ResetRouteIds = &ids
+	}
+	return op
+}
+
+func (r *organizationResource) adoptionETag(ctx context.Context, cfg organizationModel, diags *diag.Diagnostics) string {
+	s := r.singleton(cfg.Name)
+	read, tag, err := s.Get(ctx)
+	if err != nil {
+		diags.Append(s.Object.ErrorDiagnostics(ctx, "read", err)...)
+		return ""
+	}
+	op := cfg.defaultOperation(ctx, stringOf(read.DefaultMessageProfileId), diags)
+	if diags.HasError() || op.Action == "" {
+		return tag
+	}
+	impact := analyzeProfileChange(ctx, r.client, s.Object, tag, op, diags)
+	if impact == nil {
+		return ""
+	}
+	for _, e := range impact.Routes {
+		if e.Effect != gen.ImpactedRouteEffectFollow && e.Effect != gen.ImpactedRouteEffectUnchanged {
+			importBeforeChange(s.Object, "muster_organization", diags)
+			return ""
+		}
+	}
+	return tag
 }

@@ -78,7 +78,7 @@ var routeSchema = func() schema.Schema {
 		MarkdownDescription: "A Route (the Route operations) with its Matchers, its Destinations and Escalation " +
 			"chains with their Severity conditions, its message templates and its policy. A new Route goes last " +
 			"before the Default route; `muster_route_order` orders the Routes, and since a create or a delete of a " +
-			"Route changes the Route list, both hold the provider's lock of the list. An optional attribute that the " +
+			"Route changes the Route list, both hold the provider's lock of the list. An optional attribute other than `message_profile` that the " +
 			"configuration leaves out takes the default it states, and the Group key and the policy fields the " +
 			"values of the `profile`, so that a change made elsewhere is undone by the next apply. The position, " +
 			"the Destinations and chains as read, the Storm, the counts and the template error are not attributes, " +
@@ -128,7 +128,11 @@ func (r *routeResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 		return
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, plan)...)
-	planETag(ctx, req, resp)
+	var prior routeModel
+	if !req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	}
+	planAssignment(ctx, r.client, routeObject(plan.Name), prior.routeSettings, plan.routeSettings, req, resp)
 }
 
 // withProfile sets the Group key and the policy of plan from config over the values of plan's profile.
@@ -197,6 +201,7 @@ func (r *routeResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 	body := plan.input(ctx, &resp.Diagnostics)
+	writeAssignment(ctx, r.client, req.Config, &body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -212,7 +217,7 @@ func (r *routeResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.Append(routeObject(plan.Name).ErrorDiagnostics(ctx, "create", err)...)
 		return
 	}
-	storeRoute(ctx, route, etag, plan.Profile, &resp.State, &resp.Diagnostics)
+	storeRoute(ctx, route, etag, plan, &resp.State, &resp.Diagnostics)
 }
 
 // Read reads the Route; the profile, which Muster does not store, stays as in the state, and an import takes the
@@ -244,7 +249,8 @@ func (r *routeResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		}
 		profile = types.StringValue(inferProfile(route, profiles))
 	}
-	storeRoute(ctx, route, etag, profile, &resp.State, &resp.Diagnostics)
+	prior.Profile = profile
+	storeRoute(ctx, route, etag, prior, &resp.State, &resp.Diagnostics)
 }
 
 func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -257,7 +263,14 @@ func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	if resp.Diagnostics.HasError() {
 		return
 	}
+	if route, etag, confirmed := confirmRoute(ctx, r.client, routeObject(state.Name), state.routeSettings, plan.routeSettings, req, resp); confirmed {
+		if !resp.Diagnostics.HasError() {
+			storeRoute(ctx, route, etag, plan, &resp.State, &resp.Diagnostics)
+		}
+		return
+	}
 	body := plan.input(ctx, &resp.Diagnostics)
+	writeAssignment(ctx, r.client, req.Config, &body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -266,7 +279,7 @@ func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.Append(routeObject(state.Name).ErrorDiagnostics(ctx, "update", err)...)
 		return
 	}
-	storeRoute(ctx, route, etag, plan.Profile, &resp.State, &resp.Diagnostics)
+	storeRoute(ctx, route, etag, plan, &resp.State, &resp.Diagnostics)
 }
 
 // Delete deletes the Route under the lock of the Route list. A Route with open Alert Groups is refused by Muster, and
@@ -328,10 +341,10 @@ func (r *routeResource) ImportState(ctx context.Context, req resource.ImportStat
 	ImportByID(ctx, req, resp)
 }
 
-func storeRoute(ctx context.Context, route *gen.Route, etag string, profile types.String, state *tfsdk.State,
+func storeRoute(ctx context.Context, route *gen.Route, etag string, prior routeModel, state *tfsdk.State,
 	diags *diag.Diagnostics) {
-	m := routeModel{routeSettings: routeSettingsOf(ctx, route, etag, diags), Name: types.StringValue(route.Name),
-		Matchers: matchersState(ctx, route.Matchers, diags), Profile: profile}
+	m := routeModel{routeSettings: routeSettingsOf(ctx, route, etag, prior.routeSettings, diags), Name: types.StringValue(route.Name),
+		Matchers: matchersState(ctx, route.Matchers, diags), Profile: prior.Profile}
 	if diags.HasError() {
 		return
 	}

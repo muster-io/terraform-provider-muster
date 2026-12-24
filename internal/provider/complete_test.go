@@ -27,7 +27,8 @@ const completeExample = "../../examples/complete"
 
 // completeCollections are the API collections of the objects that the complete example creates, by resource type.
 var completeCollections = map[string]string{
-	"muster_integration": "integrations", "muster_mattermost_connection": "connections",
+	"muster_message_profile": "message-profiles",
+	"muster_integration":     "integrations", "muster_mattermost_connection": "connections",
 	"muster_telegram_connection": "connections", "muster_bridge_connection": "connections",
 	"muster_slack_connection": "connections", "muster_mattermost_destination": "destinations",
 	"muster_telegram_destination": "destinations", "muster_bridge_destination": "destinations",
@@ -37,7 +38,7 @@ var completeCollections = map[string]string{
 }
 
 // completeObjects is how many objects of completeCollections the complete example creates.
-const completeObjects = 19
+const completeObjects = 20
 
 // objectJSON is the object id of the API collection as Muster answers it, and the status of the answer, read with the
 // client, which waits out Muster's rate limit.
@@ -87,6 +88,11 @@ func objectJSON(t *testing.T, c *client.Client, collection, id string) (map[stri
 	case "escalation-chains":
 		var r *gen.GetEscalationChainResponse
 		if r, err = c.GetEscalationChainWithResponse(ctx, id); err == nil {
+			answer(r.Body, r.StatusCode())
+		}
+	case "message-profiles":
+		var r *gen.GetMessageProfileResponse
+		if r, err = c.GetMessageProfileWithResponse(ctx, id); err == nil {
 			answer(r.Body, r.StatusCode())
 		}
 	case "routes":
@@ -182,7 +188,7 @@ func checkOnce(t *testing.T, c *client.Client, want string) error {
 // TestAccComplete: examples/complete/main.tf — the provider block, the Organization, the Outbound address policy, the
 // OIDC settings, an Integration with its token, one Connection and Destination of each type, a Lookup table and a
 // Link rule, two Teams with their people, Destinations and chains, a Schedule, Escalation chains, two Routes, the
-// Default route, the Route order and the three data sources — applies, every object marked managed_by terraform; a
+// Default route, the Route order and the four data sources — applies, every object marked managed_by terraform; a
 // second plan shows no change; and the destroy deletes every object it created and leaves the four objects that
 // exist once with their settings and without managed_by. Run alone, it starts from an empty muster dev; with the
 // other tests, its order keeps the Routes they left after its own (C-33.AC-2).
@@ -216,9 +222,29 @@ func TestAccComplete(t *testing.T) {
 				ConfigVariables:          variables,
 				Check: helperresource.ComposeTestCheckFunc(captureCreated(created),
 					checkCompleteApplied(t, c, created, others),
+					helperresource.TestCheckResourceAttrPair("muster_route.payments", "message_profile.profile_id", "data.muster_message_profile_builtin.compact", "id"),
 					stateLacks("muster-dev-mattermost-token-b"),
 					helperresource.TestCheckResourceAttrSet("muster_integration_token.alertmanager",
-						"alertmanager_snippet")),
+						"alertmanager_snippet"),
+					func(s *terraform.State) error {
+						root := s.RootModule()
+						receiver := root.Outputs["alertmanager_receiver"]
+						snippet := root.Resources["muster_integration_token.alertmanager"].Primary.Attributes["alertmanager_snippet"]
+						if receiver == nil || !receiver.Sensitive || snippet == "" || receiver.Value != snippet {
+							return fmt.Errorf("alertmanager_receiver must expose the sensitive receiver snippet")
+						}
+						return nil
+					}),
+			},
+			{
+				// Import runs in a fresh directory with only this profile in state.
+				// The complete configuration also declares an output from a token
+				// that this isolated import cannot read.
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				ResourceName:             "muster_message_profile.operations",
+				ImportState:              true,
+				ImportStateVerify:        true,
+				Config:                   acctest.ProviderConfig + readRepoFile(t, "examples/resources/muster_message_profile/resource.tf"),
 			},
 			{
 				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,

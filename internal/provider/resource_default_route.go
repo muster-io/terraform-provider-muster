@@ -92,7 +92,15 @@ func (r *defaultRouteResource) ValidateConfig(ctx context.Context, req resource.
 
 func (r *defaultRouteResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
 	resp *resource.ModifyPlanResponse) {
-	KeepPlanUnchanged(ctx, req, resp)
+	if req.Plan.Raw.IsNull() || r.client == nil {
+		return
+	}
+	var prior, plan routeSettings
+	resp.Diagnostics.Append(resp.Plan.Get(ctx, &plan)...)
+	if !req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	}
+	planAssignment(ctx, r.client, r.singleton().Object, prior, plan, req, resp)
 }
 
 func (r *defaultRouteResource) Create(ctx context.Context, req resource.CreateRequest,
@@ -102,7 +110,10 @@ func (r *defaultRouteResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
-	r.write(ctx, plan, "", &resp.State, &resp.Diagnostics)
+	etag := r.adoptionETag(ctx, req.Config, &resp.Diagnostics)
+	if !resp.Diagnostics.HasError() {
+		r.write(ctx, req.Config, plan, etag, &resp.State, &resp.Diagnostics)
+	}
 }
 
 func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRequest,
@@ -113,29 +124,43 @@ func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
-	r.write(ctx, plan, state.ETag.ValueString(), &resp.State, &resp.Diagnostics)
+	if route, tag, confirmed := confirmRoute(ctx, r.client, r.singleton().Object, state, plan, req, resp); confirmed {
+		if !resp.Diagnostics.HasError() {
+			m := routeSettingsOf(ctx, route, tag, plan, &resp.Diagnostics)
+			if !resp.Diagnostics.HasError() {
+				resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+			}
+		}
+		return
+	}
+	if !resp.Diagnostics.HasError() {
+		r.write(ctx, req.Config, plan, state.ETag.ValueString(), &resp.State, &resp.Diagnostics)
+	}
 }
 
-func (r *defaultRouteResource) write(ctx context.Context, plan routeSettings, etag string, state *tfsdk.State,
+func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan routeSettings, etag string, state *tfsdk.State,
 	diags *diag.Diagnostics) {
 	written, writtenETag, d := r.singleton().Write(ctx, etag, func(body *gen.RouteInput) diag.Diagnostics {
 		var diags diag.Diagnostics
 		plan.applyTo(ctx, body, &diags)
+		writeAssignment(ctx, r.client, cfg, body, &diags)
 		return diags
 	})
 	diags.Append(d...)
 	if diags.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, written, writtenETag, diags)
+	m := routeSettingsOf(ctx, written, writtenETag, plan, diags)
 	if diags.HasError() {
 		return
 	}
 	diags.Append(state.Set(ctx, m)...)
 }
 
-func (r *defaultRouteResource) Read(ctx context.Context, _ resource.ReadRequest, resp *resource.ReadResponse) {
-	if !r.ready(&resp.Diagnostics) {
+func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var prior routeSettings
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
 	read, etag, found, d := r.singleton().Read(ctx, &resp.State)
@@ -143,7 +168,7 @@ func (r *defaultRouteResource) Read(ctx context.Context, _ resource.ReadRequest,
 	if !found || resp.Diagnostics.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, read, etag, &resp.Diagnostics)
+	m := routeSettingsOf(ctx, read, etag, prior, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
