@@ -153,14 +153,14 @@ func TestMessageProfileLegacyProjection(t *testing.T) {
 		t.Fatal(err)
 	}
 	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "labels"}, {Id: "MB2", Kind: "alerts"}}}
-	state := projectedAssignment(ctx, doc, &route, types.Object{}, &d)
+	state := projectedAssignment(ctx, doc, &route, types.Object{}, nil, &d)
 	want := assignmentConfig(t, `{"profile_id":"MP1","inherit":false,"route_override":{"changes":[{"id":"MB1","settings":"{\"enabled\":false}"}],"thread":"{\"limit\":2}"},"route_channels":{"telegram":{"changes":[{"id":"MB2","settings":"{\"labels\":[\"service\"]}"}]}}}`)
 	if d.HasError() || !state.Equal(want) {
 		t.Fatalf("projected assignment %v: %v", state, d)
 	}
 	submit := assignmentInput(state, &d)
 	submit.RouteChannels = &gen.ProfileChannels{}
-	retainLegacyProjection(doc, &route, submit, &d)
+	retainLegacyProjection(doc, &route, new(declaredLayers(ctx, state, &d)), submit, &d)
 	channel, _ := json.Marshal(submit.RouteChannels)
 	if string(channel) != `{"telegram":{"changes":[{"id":"MB1","settings":{"labels":["service"]}}]}}` {
 		t.Fatalf("reset retained Alerts or lost the channel Labels pin: %s", channel)
@@ -197,21 +197,94 @@ func TestMessageProfileRepeatedLabels(t *testing.T) {
 	second := []gen.MessageBlock{{Id: "MB2", Kind: "labels", Settings: map[string]any{"source": "group"}}}
 	next := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second}}
 	var d diag.Diagnostics
-	retainLegacyProjection(doc, &current, &next, &d)
+	retainLegacyProjection(doc, &current, nil, &next, &d)
 	if d.HasError() || !declaresLabels(next.RouteOverride, "MB1") || declaresLabels(next.RouteOverride, "MB2") {
 		t.Fatal("lost or moved the saved Labels pin")
 	}
 	current.MessageProfile = &next
 	third := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second, Thread: &map[string]any{"limit": 2}}}
-	retainLegacyProjection(doc, &current, &third, &d)
+	prior := &gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second}}
+	retainLegacyProjection(doc, &current, prior, &third, &d)
 	if d.HasError() || !declaresLabels(third.RouteOverride, "MB1") {
 		t.Fatal("next replacement lost the pin in a repeated kind")
 	}
 	*next.RouteOverride.Changes = append(*next.RouteOverride.Changes, pin("MB2"))
+	// When only the second occurrence was explicit, removing it must
+	// carry the first occurrence across the replacement, even if equal.
+	mixed := &gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second, Changes: &[]gen.MessageBlockChange{pin("MB2")}}}
+	carry := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second}}
+	retained := retainLegacyProjection(doc, &current, mixed, &carry, &d)
+	if d.HasError() || retained[""] != "MB1" || !declaresLabels(carry.RouteOverride, "MB1") || declaresLabels(carry.RouteOverride, "MB2") {
+		t.Fatal("could not distinguish an explicit edit from a legacy pin")
+	}
 	reset := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second}}
-	retainLegacyProjection(doc, &current, &reset, &d)
+	retainLegacyProjection(doc, &current, prior, &reset, &d)
 	if !d.HasError() || reset.RouteOverride.Changes != nil {
 		t.Fatal("guessed between two matching pins")
+	}
+}
+
+func TestMessageProfileExplicitLabelResets(t *testing.T) {
+	ctx := t.Context()
+	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "labels"}, {Id: "MB2", Kind: "labels"}}}
+	layer := func(ids ...string) *gen.ProfileOverride {
+		v := &gen.ProfileOverride{}
+		if len(ids) > 0 {
+			var changes []gen.MessageBlockChange
+			for _, id := range ids {
+				changes = append(changes, gen.MessageBlockChange{Id: id, Settings: &map[string]any{"labels": []any{"service"}}})
+			}
+			v.Changes = &changes
+		}
+		return v
+	}
+	pair := func(first, second string) *gen.RouteMessageProfile {
+		common := layer()
+		channels := gen.ProfileChannels{}
+		if first != "" {
+			common = layer(first)
+		}
+		if second != "" {
+			channels["telegram"] = *layer(second)
+		}
+		return &gen.RouteMessageProfile{RouteOverride: common, RouteChannels: &channels}
+	}
+	previous := &gen.RouteMessageProfile{RouteOverride: layer("MB1", "MB2"), RouteChannels: &gen.ProfileChannels{"telegram": *layer("MB2", "MB1")}}
+	saved := gen.Route{OwnMessageLabels: true, MessageLabels: []string{"service"}, MessageProfile: previous}
+	for _, tc := range []struct{ common, channel string }{{"MB1", "MB2"}, {"MB2", "MB1"}, {"", ""}} {
+		var d diag.Diagnostics
+		next := pair(tc.common, tc.channel)
+		want := assignmentState(ctx, next, types.Object{}, &d)
+		retained := retainLegacyProjection(doc, &saved, previous, next, &d)
+		if d.HasError() || !assignmentState(ctx, next, types.Object{}, &d).Equal(want) {
+			t.Fatal("restored an explicitly removed selection")
+		}
+		// Even a stale response must not be disguised as a successful reset.
+		if projectedAssignment(ctx, doc, &saved, want, retained, &d).Equal(want) {
+			t.Fatal("a stale selection disappeared from the response")
+		}
+		current := saved
+		current.MessageProfile = next
+		committed := projectedAssignment(ctx, doc, &current, want, retained, &d)
+		if d.HasError() || !committed.Equal(want) {
+			t.Fatal("write hid an explicit selection")
+		}
+		for _, prior := range []types.Object{committed, assignmentConfig(t, "null")} {
+			observed := projectedAssignment(ctx, doc, &current, prior, nil, &d)
+			refreshed := projectedAssignment(ctx, doc, &current, observed, nil, &d)
+			if d.HasError() || !observed.Equal(want) || !refreshed.Equal(want) {
+				t.Fatal("import or refresh hid an explicit selection")
+			}
+		}
+	}
+	var d diag.Diagnostics
+	imported := projectedAssignment(ctx, doc, &saved, assignmentConfig(t, "null"), nil, &d)
+	if d.HasError() || !imported.Equal(assignmentState(ctx, previous, types.Object{}, &d)) {
+		t.Fatal("import chose one of two identical selections")
+	}
+	retainLegacyProjection(doc, &saved, nil, pair("MB1", "MB2"), &d)
+	if !d.HasError() {
+		t.Fatal("direct adoption inferred prior ownership from the new layer")
 	}
 }
 

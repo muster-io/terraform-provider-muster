@@ -131,18 +131,20 @@ func labelBlockIDs(doc gen.MessageProfileDocument, p gen.RouteMessageProfile, ch
 	return ids
 }
 
-// Another Labels block can appear after a legacy edit. Resolve the pin by
-// the ID of its saved change, never by the number or order of occurrences.
-func labelPin(layer *gen.ProfileOverride, ids []string, labels []string, requested *gen.ProfileOverride) (string, bool) {
+// Only a saved change missing from the previous declarations can be a
+// legacy pin. Without state, equal lists on repeated Labels cannot prove
+// ownership, even if only one matching change remains after an import.
+func labelPin(layer *gen.ProfileOverride, ids []string, labels []string, prior *gen.RouteMessageProfile, channel string) (string, bool) {
 	if layer == nil || layer.Changes == nil {
 		return "", false
 	}
+	declared := routeLayer(prior, channel)
 	var id string
 	for _, edit := range *layer.Changes {
-		if !slices.Contains(ids, edit.Id) || !projectsLabels(edit, labels) || declaresLabels(requested, edit.Id) {
+		if !slices.Contains(ids, edit.Id) || !projectsLabels(edit, labels) || declaresLabels(declared, edit.Id) {
 			continue
 		}
-		if id != "" && id != edit.Id {
+		if prior == nil && len(ids) > 1 || id != "" && id != edit.Id {
 			return "", true
 		}
 		id = edit.Id
@@ -189,9 +191,8 @@ func projectsLabels(edit gen.MessageBlockChange, labels []string) bool {
 	return true
 }
 
-func separateLabels(layer *gen.ProfileOverride, ids []string, labels []string, requested *gen.ProfileOverride) {
-	id, _ := labelPin(layer, ids, labels, requested)
-	if id == "" {
+func separateLabels(layer *gen.ProfileOverride, id string, labels []string) {
+	if id == "" || layer.Changes == nil {
 		return
 	}
 	var edits []gen.MessageBlockChange
@@ -227,7 +228,13 @@ func declaresLabels(layer *gen.ProfileOverride, id string) bool {
 	return false
 }
 
-func channelLayer(p gen.RouteMessageProfile, name string) *gen.ProfileOverride {
+func routeLayer(p *gen.RouteMessageProfile, name string) *gen.ProfileOverride {
+	if p == nil {
+		return nil
+	}
+	if name == "" {
+		return p.RouteOverride
+	}
 	if p.RouteChannels == nil {
 		return nil
 	}
@@ -240,7 +247,7 @@ func routeAssignmentState(ctx context.Context, c *client.Client, route *gen.Rout
 		return assignmentState(ctx, route.MessageProfile, prior, diags)
 	}
 	doc := routeDocument(ctx, c, *route.MessageProfile, diags)
-	return projectedAssignment(ctx, doc, route, prior, diags)
+	return projectedAssignment(ctx, doc, route, prior, nil, diags)
 }
 
 func declaredLayers(ctx context.Context, prior types.Object, diags *diag.Diagnostics) gen.RouteMessageProfile {
@@ -261,10 +268,14 @@ func declaredLayers(ctx context.Context, prior types.Object, diags *diag.Diagnos
 	return requested
 }
 
+// For a replaced layer an empty ID means that no legacy pin was carried
+// over. The write response must not reclassify a removed explicit setting.
+type retainedLabels map[string]string
+
 // A committed Route must remain in state even if a subsequent lookup of
 // its profile fails. Start with the actual assignment and the declared
 // layers. A refresh can then separate server-added pins from explicit edits.
-func storeRouteState(ctx context.Context, c *client.Client, route *gen.Route, model any, prior types.Object, committed bool, state *tfsdk.State, diags *diag.Diagnostics) {
+func storeRouteState(ctx context.Context, c *client.Client, route *gen.Route, model any, prior types.Object, committed bool, retained retainedLabels, state *tfsdk.State, diags *diag.Diagnostics) {
 	if diags.HasError() {
 		return
 	}
@@ -286,7 +297,7 @@ func storeRouteState(ctx context.Context, c *client.Client, route *gen.Route, mo
 		}
 		return
 	}
-	projected := projectedAssignment(ctx, doc, route, prior, diags)
+	projected := projectedAssignment(ctx, doc, route, prior, retained, diags)
 	if diags.HasError() {
 		return
 	}
@@ -296,18 +307,31 @@ func storeRouteState(ctx context.Context, c *client.Client, route *gen.Route, mo
 	diags.Append(state.SetAttribute(ctx, path.Root("message_profile"), projected)...)
 }
 
-func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, route *gen.Route, prior types.Object, diags *diag.Diagnostics) types.Object {
-	requested := declaredLayers(ctx, prior, diags)
+func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, route *gen.Route, prior types.Object, retained retainedLabels, diags *diag.Diagnostics) types.Object {
+	var declared *gen.RouteMessageProfile
+	if known(prior) {
+		declared = new(declaredLayers(ctx, prior, diags))
+	}
 	p := *route.MessageProfile
+	separate := func(layer *gen.ProfileOverride, channel string) {
+		ids := labelBlockIDs(doc, p, channel)
+		id, replaced := retained[channel]
+		if !replaced {
+			id, _ = labelPin(layer, ids, route.MessageLabels, declared, channel)
+		}
+		if slices.Contains(ids, id) && !declaresLabels(routeLayer(declared, channel), id) {
+			separateLabels(layer, id, route.MessageLabels)
+		}
+	}
 	if p.RouteOverride != nil {
 		layer := *p.RouteOverride
-		separateLabels(&layer, labelBlockIDs(doc, p, ""), route.MessageLabels, requested.RouteOverride)
+		separate(&layer, "")
 		p.RouteOverride = &layer
 	}
 	if p.RouteChannels != nil {
 		channels := gen.ProfileChannels{}
 		for name, layer := range *p.RouteChannels {
-			separateLabels(&layer, labelBlockIDs(doc, p, name), route.MessageLabels, channelLayer(requested, name))
+			separate(&layer, name)
 			if layer != (gen.ProfileOverride{}) {
 				channels[name] = layer
 			}
@@ -344,7 +368,7 @@ func retainLabels(dst, source *gen.ProfileOverride, id string, labels []string) 
 	}
 }
 
-func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id string, in *gen.RouteInput, diags *diag.Diagnostics) {
+func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id string, prior types.Object, in *gen.RouteInput, diags *diag.Diagnostics) (retained retainedLabels) {
 	v := configuredAssignment(ctx, cfg, diags)
 	if v.IsNull() || !profilesReady(ctx, c, diags) {
 		return
@@ -368,10 +392,20 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 	if diags.HasError() {
 		return
 	}
-	retainLegacyProjection(doc, current, p, diags)
+	var declared *gen.RouteMessageProfile
+	if known(prior) {
+		declared = new(declaredLayers(ctx, prior, diags))
+	}
+	retained = retainLegacyProjection(doc, current, declared, p, diags)
+	if in.MessageLabels != nil && !slices.Equal(current.MessageLabels, *in.MessageLabels) {
+		// A changed legacy list is bound anew by the server.
+		return nil
+	}
+	return retained
 }
 
-func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, p *gen.RouteMessageProfile, diags *diag.Diagnostics) {
+func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, prior, p *gen.RouteMessageProfile, diags *diag.Diagnostics) retainedLabels {
+	retained := retainedLabels{}
 	before := *current.MessageProfile
 	after := before
 	if p.RouteOverride != nil {
@@ -379,20 +413,25 @@ func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, 
 	}
 	if p.RouteChannels != nil {
 		after.RouteChannels = p.RouteChannels
+		for channel := range *p.RouteChannels {
+			retained[channel] = ""
+		}
 	}
 	// Removing a local block must not resurrect a change on its deleted ID.
 	retain := func(dst, source *gen.ProfileOverride, channel string) {
 		if dst == nil {
 			return
 		}
-		id, ambiguous := labelPin(source, labelBlockIDs(doc, before, channel), current.MessageLabels, dst)
+		retained[channel] = ""
+		id, ambiguous := labelPin(source, labelBlockIDs(doc, before, channel), current.MessageLabels, prior, channel)
 		if ambiguous {
 			diags.AddAttributeError(path.Root("message_profile"), "Ambiguous legacy label selection",
-				"Several Labels blocks have the same list. Keep each selection explicitly by block ID before replacing this layer.")
+				"Cannot determine which Labels block owns the saved list. Import or refresh the Route and review its selections by block ID before replacing this layer.")
 			return
 		}
-		if id != "" && slices.Contains(labelBlockIDs(doc, after, channel), id) {
+		if id != "" && slices.Contains(labelBlockIDs(doc, after, channel), id) && !declaresLabels(dst, id) {
 			retainLabels(dst, source, id, current.MessageLabels)
+			retained[channel] = id
 		}
 	}
 	retain(p.RouteOverride, before.RouteOverride, "")
@@ -405,6 +444,7 @@ func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, 
 			}
 		}
 	}
+	return retained
 }
 
 // An owner change can require a replacement even when the assignment is

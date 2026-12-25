@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
 )
@@ -121,7 +122,7 @@ func (r *defaultRouteResource) Create(ctx context.Context, req resource.CreateRe
 		etag = adoptionETag(plan.Review, &resp.Diagnostics)
 	}
 	if !resp.Diagnostics.HasError() {
-		r.write(ctx, req.Config, plan, etag, &resp.State, &resp.Diagnostics)
+		r.write(ctx, req.Config, plan, types.Object{}, etag, &resp.State, &resp.Diagnostics)
 	}
 }
 
@@ -136,21 +137,22 @@ func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRe
 	if route, tag, confirmed := confirmRoute(ctx, r.client, r.singleton().Object, state, plan, req, resp); confirmed {
 		if !resp.Diagnostics.HasError() {
 			m := routeSettingsOf(ctx, route, tag, plan, &resp.Diagnostics)
-			storeRouteState(ctx, r.client, route, m, plan.MessageProfile, true, &resp.State, &resp.Diagnostics)
+			storeRouteState(ctx, r.client, route, m, plan.MessageProfile, true, nil, &resp.State, &resp.Diagnostics)
 		}
 		return
 	}
 	if !resp.Diagnostics.HasError() {
-		r.write(ctx, req.Config, plan, state.ETag.ValueString(), &resp.State, &resp.Diagnostics)
+		r.write(ctx, req.Config, plan, state.MessageProfile, state.ETag.ValueString(), &resp.State, &resp.Diagnostics)
 	}
 }
 
-func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan routeSettings, etag string, state *tfsdk.State,
+func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan routeSettings, prior types.Object, etag string, state *tfsdk.State,
 	diags *diag.Diagnostics) {
+	var retained retainedLabels
 	written, writtenETag, d := r.singleton().Write(ctx, etag, func(body *gen.RouteInput) diag.Diagnostics {
 		var diags diag.Diagnostics
 		plan.applyTo(ctx, body, &diags)
-		writeAssignment(ctx, r.client, cfg, plan.ID.ValueString(), body, &diags)
+		retained = writeAssignment(ctx, r.client, cfg, plan.ID.ValueString(), prior, body, &diags)
 		return diags
 	})
 	diags.Append(d...)
@@ -158,7 +160,7 @@ func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan
 		return
 	}
 	m := routeSettingsOf(ctx, written, writtenETag, plan, diags)
-	storeRouteState(ctx, r.client, written, m, plan.MessageProfile, true, state, diags)
+	storeRouteState(ctx, r.client, written, m, plan.MessageProfile, true, retained, state, diags)
 }
 
 func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -173,7 +175,7 @@ func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadReques
 		return
 	}
 	m := routeSettingsOf(ctx, read, etag, prior, &resp.Diagnostics)
-	storeRouteState(ctx, r.client, read, m, prior.MessageProfile, false, &resp.State, &resp.Diagnostics)
+	storeRouteState(ctx, r.client, read, m, prior.MessageProfile, false, nil, &resp.State, &resp.Diagnostics)
 }
 
 // Delete changes nothing but the mark of the Default route, and warns that it stays in Muster.

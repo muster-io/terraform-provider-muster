@@ -1481,26 +1481,115 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 					return nil
 				}))
 			empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
-			helperresource.Test(t, helperresource.TestCase{
-				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
-				Steps: []helperresource.TestStep{
-					{Config: initial, Check: captureID(messageProfileResource, &profileID)},
-					{PreConfig: selectProfile, Config: both, Check: helperresource.ComposeTestCheckFunc(captureID(address, &id), check("namespace", true),
-						helperresource.TestCheckResourceAttr(address, "message_profile.route_override.changes.0.id", "MB000000000003"))},
-					{Config: both, ConfigPlanChecks: empty},
-					{Config: reset, Check: check("namespace", false)},
-					{Config: reset, ConfigPlanChecks: empty},
-					{Config: changed, Check: check("cluster", false)},
-					{Config: changed, ConfigPlanChecks: empty},
-					{Config: repeated, Check: verifyRepeated},
-					{Config: repeated, ConfigPlanChecks: empty},
-					{Config: edited, Check: verifyRepeated},
-					{Config: edited, ConfigPlanChecks: empty},
-					{Config: changed, Check: check("cluster", false)},
-					{Config: changed, ConfigPlanChecks: empty},
-					{Config: parent("cluster") + route("  message_profile = { inherit = true }")},
-				},
-			})
+			steps := []helperresource.TestStep{
+				{Config: initial, Check: captureID(messageProfileResource, &profileID)},
+				{PreConfig: selectProfile, Config: both, Check: helperresource.ComposeTestCheckFunc(captureID(address, &id), check("namespace", true),
+					helperresource.TestCheckResourceAttr(address, "message_profile.route_override.changes.0.id", "MB000000000003"))},
+				{Config: both, ConfigPlanChecks: empty},
+				{Config: reset, Check: check("namespace", false)},
+				{Config: reset, ConfigPlanChecks: empty},
+				{Config: changed, Check: check("cluster", false)},
+				{Config: changed, ConfigPlanChecks: empty},
+				{Config: repeated, Check: verifyRepeated},
+				{Config: repeated, ConfigPlanChecks: empty},
+				{Config: edited, Check: verifyRepeated},
+				{Config: edited, ConfigPlanChecks: empty},
+				{Config: changed, Check: check("cluster", false)},
+				{Config: changed, ConfigPlanChecks: empty},
+			}
+			var reviewed []string
+			if address == defaultRouteResource {
+				// The import has no prior adoption review.
+				reviewed = []string{"profile_change_id"}
+			}
+			const first, second = "MB000000000002", "MB000000000004"
+			changes := func(ids []string) string {
+				var edits []string
+				for _, block := range ids {
+					edits = append(edits, fmt.Sprintf(`{id = %q, settings = jsonencode({labels = ["service"]})}`, block))
+				}
+				return "changes = [" + strings.Join(edits, ", ") + "]"
+			}
+			// Reverse channel order and reset opposite IDs so that a pin from
+			// one layer can never satisfy the check of the other.
+			all := []string{first, second}
+			reverse := []string{second, first}
+			for _, tc := range []struct {
+				common, telegram []string
+				verifyImport     bool
+			}{
+				{all, reverse, true},
+				{all[:1], reverse[:1], true},
+				{all, reverse, false},
+				{all[1:], reverse[1:], true},
+				{all, reverse, false},
+				{nil, nil, false},
+			} {
+				common, channels := addLabels, ""
+				if len(tc.common) > 0 {
+					common += ", " + changes(tc.common)
+					channels = "telegram = {" + changes(tc.telegram) + "}"
+				}
+				cfg := parent("cluster") + route(fmt.Sprintf(`
+  own_message_labels = true
+  message_labels = ["service"]
+  message_profile = {
+    profile_id = muster_message_profile.this.id
+    route_override = {%s}
+    route_channels = {%s}
+  }
+`, common, channels))
+				verify := checkRoute(t, c, &id, func(r map[string]any) error {
+					p := r["message_profile"].(map[string]any)
+					local := p["route_override"].(map[string]any)
+					layers, _ := p["route_channels"].(map[string]any)
+					channel, _ := layers["telegram"].(map[string]any)
+					if p["profile_id"] != profileID || r["own_message_labels"] != true || jsonValue(r["message_labels"]) != `["service"]` ||
+						jsonValue(local["blocks"]) != `[{"id":"MB000000000004","kind":"labels","settings":{"source":"common"}}]` {
+						return fmt.Errorf("the reset changed the assignment, labels or second block on %s", id)
+					}
+					for _, expect := range []struct {
+						layer map[string]any
+						ids   []string
+					}{{local, tc.common}, {channel, tc.telegram}} {
+						edits, _ := expect.layer["changes"].([]any)
+						var actual []string
+						for _, raw := range edits {
+							edit := raw.(map[string]any)
+							if jsonValue(edit["settings"]) != `{"labels":["service"]}` {
+								return fmt.Errorf("wrong labels on %s", edit["id"])
+							}
+							actual = append(actual, edit["id"].(string))
+						}
+						if !slices.Equal(actual, expect.ids) {
+							return fmt.Errorf("saved Labels IDs %v, want %v", actual, expect.ids)
+						}
+					}
+					return nil
+				})
+				steps = append(steps, helperresource.TestStep{Config: cfg, Check: verify})
+				if tc.verifyImport {
+					steps = append(steps, helperresource.TestStep{Config: cfg, ResourceName: address, ImportState: true, ImportStateVerify: true,
+						ImportStateVerifyIgnore: reviewed,
+						ImportStateCheck: func(states []*terraform.InstanceState) error {
+							if len(states) != 1 || states[0].Attributes["profile_change_id"] != "" {
+								return fmt.Errorf("unexpected Route import state")
+							}
+							for layer, ids := range map[string][]string{"route_override": tc.common, "route_channels.telegram": tc.telegram} {
+								for i, block := range ids {
+									key := fmt.Sprintf("message_profile.%s.changes.%d.id", layer, i)
+									if states[0].Attributes[key] != block {
+										return fmt.Errorf("import lost %s in %s", block, layer)
+									}
+								}
+							}
+							return nil
+						}})
+				}
+				steps = append(steps, helperresource.TestStep{Config: cfg, ConfigPlanChecks: empty, Check: verify})
+			}
+			steps = append(steps, helperresource.TestStep{Config: parent("cluster") + route("  message_profile = { inherit = true }")})
+			helperresource.Test(t, helperresource.TestCase{ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories, Steps: steps})
 		})
 	}
 }

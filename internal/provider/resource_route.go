@@ -212,7 +212,7 @@ func (r *routeResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 	body := plan.input(ctx, &resp.Diagnostics)
-	writeAssignment(ctx, r.client, req.Config, "", &body, &resp.Diagnostics)
+	writeAssignment(ctx, r.client, req.Config, "", types.Object{}, &body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -228,7 +228,7 @@ func (r *routeResource) Create(ctx context.Context, req resource.CreateRequest, 
 		resp.Diagnostics.Append(routeObject(plan.Name).ErrorDiagnostics(ctx, "create", err)...)
 		return
 	}
-	storeRoute(ctx, r.client, route, etag, plan, true, &resp.State, &resp.Diagnostics)
+	storeRoute(ctx, r.client, route, etag, plan, true, nil, &resp.State, &resp.Diagnostics)
 }
 
 // Read reads the Route; the profile, which Muster does not store, stays as in the state, and an import takes the
@@ -261,7 +261,7 @@ func (r *routeResource) Read(ctx context.Context, req resource.ReadRequest, resp
 		profile = types.StringValue(inferProfile(route, profiles))
 	}
 	prior.Profile = profile
-	storeRoute(ctx, r.client, route, etag, prior, false, &resp.State, &resp.Diagnostics)
+	storeRoute(ctx, r.client, route, etag, prior, false, nil, &resp.State, &resp.Diagnostics)
 }
 
 func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
@@ -276,12 +276,12 @@ func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, 
 	}
 	if route, etag, confirmed := confirmRoute(ctx, r.client, routeObject(state.Name), state.routeSettings, plan.routeSettings, req, resp); confirmed {
 		if !resp.Diagnostics.HasError() {
-			storeRoute(ctx, r.client, route, etag, plan, true, &resp.State, &resp.Diagnostics)
+			storeRoute(ctx, r.client, route, etag, plan, true, nil, &resp.State, &resp.Diagnostics)
 		}
 		return
 	}
 	body := plan.input(ctx, &resp.Diagnostics)
-	writeAssignment(ctx, r.client, req.Config, state.ID.ValueString(), &body, &resp.Diagnostics)
+	retained := writeAssignment(ctx, r.client, req.Config, state.ID.ValueString(), state.MessageProfile, &body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -290,7 +290,7 @@ func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		resp.Diagnostics.Append(routeObject(state.Name).ErrorDiagnostics(ctx, "update", err)...)
 		return
 	}
-	storeRoute(ctx, r.client, route, etag, plan, true, &resp.State, &resp.Diagnostics)
+	storeRoute(ctx, r.client, route, etag, plan, true, retained, &resp.State, &resp.Diagnostics)
 }
 
 // Delete deletes the Route under the lock of the Route list. A Route with open Alert Groups is refused by Muster, and
@@ -352,9 +352,9 @@ func (r *routeResource) ImportState(ctx context.Context, req resource.ImportStat
 	ImportByID(ctx, req, resp)
 }
 
-func storeRoute(ctx context.Context, c *client.Client, route *gen.Route, etag string, prior routeModel, committed bool, state *tfsdk.State,
+func storeRoute(ctx context.Context, c *client.Client, route *gen.Route, etag string, prior routeModel, committed bool, retained retainedLabels, state *tfsdk.State,
 	diags *diag.Diagnostics) {
 	m := routeModel{routeSettings: routeSettingsOf(ctx, route, etag, prior.routeSettings, diags), Name: types.StringValue(route.Name),
 		Matchers: matchersState(ctx, route.Matchers, diags), Profile: prior.Profile}
-	storeRouteState(ctx, c, route, m, prior.MessageProfile, committed, state, diags)
+	storeRouteState(ctx, c, route, m, prior.MessageProfile, committed, retained, state, diags)
 }
