@@ -135,10 +135,8 @@ func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 	if route, tag, confirmed := confirmRoute(ctx, r.client, r.singleton().Object, state, plan, req, resp); confirmed {
 		if !resp.Diagnostics.HasError() {
-			m := routeSettingsOf(ctx, r.client, route, tag, plan, &resp.Diagnostics)
-			if !resp.Diagnostics.HasError() {
-				resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
-			}
+			m := routeSettingsOf(ctx, route, tag, plan, &resp.Diagnostics)
+			storeRouteState(ctx, r.client, route, m, plan.MessageProfile, true, &resp.State, &resp.Diagnostics)
 		}
 		return
 	}
@@ -159,11 +157,8 @@ func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan
 	if diags.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, r.client, written, writtenETag, plan, diags)
-	if diags.HasError() {
-		return
-	}
-	diags.Append(state.Set(ctx, m)...)
+	m := routeSettingsOf(ctx, written, writtenETag, plan, diags)
+	storeRouteState(ctx, r.client, written, m, plan.MessageProfile, true, state, diags)
 }
 
 func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
@@ -177,11 +172,8 @@ func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadReques
 	if !found || resp.Diagnostics.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, r.client, read, etag, prior, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+	m := routeSettingsOf(ctx, read, etag, prior, &resp.Diagnostics)
+	storeRouteState(ctx, r.client, read, m, prior.MessageProfile, false, &resp.State, &resp.Diagnostics)
 }
 
 // Delete changes nothing but the mark of the Default route, and warns that it stays in Muster.

@@ -104,9 +104,9 @@ func checkRouteLayer(layer gen.ProfileOverride, at path.Path, channel bool, diag
 
 // Legacy label ownership exposes one setting twice. Keep that projection
 // in message_labels and leave all other block settings and moves intact.
-// Alerts also accepts an ordered labels list. Resolve the unique Labels
-// occurrence for the layer before comparing any settings.
-func labelBlockID(doc gen.MessageProfileDocument, p gen.RouteMessageProfile, channel string) string {
+// Alerts also accepts a labels list. Only a Labels occurrence in the
+// effective layer can carry this projection.
+func labelBlockIDs(doc gen.MessageProfileDocument, p gen.RouteMessageProfile, channel string) []string {
 	var ids []string
 	collect := func(blocks []gen.MessageBlock) {
 		for _, b := range blocks {
@@ -128,10 +128,26 @@ func labelBlockID(doc gen.MessageProfileDocument, p gen.RouteMessageProfile, cha
 			}
 		}
 	}
-	if len(ids) != 1 {
-		return ""
+	return ids
+}
+
+// Another Labels block can appear after a legacy edit. Resolve the pin by
+// the ID of its saved change, never by the number or order of occurrences.
+func labelPin(layer *gen.ProfileOverride, ids []string, labels []string, requested *gen.ProfileOverride) (string, bool) {
+	if layer == nil || layer.Changes == nil {
+		return "", false
 	}
-	return ids[0]
+	var id string
+	for _, edit := range *layer.Changes {
+		if !slices.Contains(ids, edit.Id) || !projectsLabels(edit, labels) || declaresLabels(requested, edit.Id) {
+			continue
+		}
+		if id != "" && id != edit.Id {
+			return "", true
+		}
+		id = edit.Id
+	}
+	return id, false
 }
 
 // An inheriting Route has no explicit profile ID. Read its current default
@@ -157,8 +173,8 @@ func routeDocument(ctx context.Context, c *client.Client, p gen.RouteMessageProf
 	return profile.Document
 }
 
-func projectsLabels(edit gen.MessageBlockChange, id string, labels []string) bool {
-	if id == "" || edit.Id != id || edit.Settings == nil {
+func projectsLabels(edit gen.MessageBlockChange, labels []string) bool {
+	if edit.Settings == nil {
 		return false
 	}
 	values, ok := (*edit.Settings)["labels"].([]any)
@@ -173,13 +189,14 @@ func projectsLabels(edit gen.MessageBlockChange, id string, labels []string) boo
 	return true
 }
 
-func separateLabels(layer *gen.ProfileOverride, id string, labels []string, requested *gen.ProfileOverride) {
-	if layer == nil || layer.Changes == nil {
+func separateLabels(layer *gen.ProfileOverride, ids []string, labels []string, requested *gen.ProfileOverride) {
+	id, _ := labelPin(layer, ids, labels, requested)
+	if id == "" {
 		return
 	}
 	var edits []gen.MessageBlockChange
 	for _, edit := range *layer.Changes {
-		if projectsLabels(edit, id, labels) && !declaresLabels(requested, edit.Id) {
+		if edit.Id == id && projectsLabels(edit, labels) {
 			settings := maps.Clone(*edit.Settings)
 			delete(settings, "labels")
 			if len(settings) == 0 && edit.Before == nil && edit.After == nil {
@@ -226,7 +243,7 @@ func routeAssignmentState(ctx context.Context, c *client.Client, route *gen.Rout
 	return projectedAssignment(ctx, doc, route, prior, diags)
 }
 
-func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, route *gen.Route, prior types.Object, diags *diag.Diagnostics) types.Object {
+func declaredLayers(ctx context.Context, prior types.Object, diags *diag.Diagnostics) gen.RouteMessageProfile {
 	var requested gen.RouteMessageProfile
 	if known(prior) {
 		for name, value := range prior.Attributes() {
@@ -241,16 +258,56 @@ func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, ro
 			}
 		}
 	}
+	return requested
+}
+
+// A committed Route must remain in state even if a subsequent lookup of
+// its profile fails. Start with the actual assignment and the declared
+// layers. A refresh can then separate server-added pins from explicit edits.
+func storeRouteState(ctx context.Context, c *client.Client, route *gen.Route, model any, prior types.Object, committed bool, state *tfsdk.State, diags *diag.Diagnostics) {
+	if diags.HasError() {
+		return
+	}
+	if committed || !route.OwnMessageLabels || route.MessageProfile == nil {
+		diags.Append(state.Set(ctx, model)...)
+	}
+	if diags.HasError() || !route.OwnMessageLabels || route.MessageProfile == nil {
+		return
+	}
+	var read diag.Diagnostics
+	doc := routeDocument(ctx, c, *route.MessageProfile, &read)
+	if read.HasError() {
+		if !committed {
+			diags.Append(read...)
+			return
+		}
+		for _, d := range read {
+			diags.AddWarning("Route saved, Message profile refresh incomplete", d.Summary()+". "+d.Detail()+" Run a new plan with refresh to read the saved label settings.")
+		}
+		return
+	}
+	projected := projectedAssignment(ctx, doc, route, prior, diags)
+	if diags.HasError() {
+		return
+	}
+	if !committed {
+		diags.Append(state.Set(ctx, model)...)
+	}
+	diags.Append(state.SetAttribute(ctx, path.Root("message_profile"), projected)...)
+}
+
+func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, route *gen.Route, prior types.Object, diags *diag.Diagnostics) types.Object {
+	requested := declaredLayers(ctx, prior, diags)
 	p := *route.MessageProfile
 	if p.RouteOverride != nil {
 		layer := *p.RouteOverride
-		separateLabels(&layer, labelBlockID(doc, p, ""), route.MessageLabels, requested.RouteOverride)
+		separateLabels(&layer, labelBlockIDs(doc, p, ""), route.MessageLabels, requested.RouteOverride)
 		p.RouteOverride = &layer
 	}
 	if p.RouteChannels != nil {
 		channels := gen.ProfileChannels{}
 		for name, layer := range *p.RouteChannels {
-			separateLabels(&layer, labelBlockID(doc, p, name), route.MessageLabels, channelLayer(requested, name))
+			separateLabels(&layer, labelBlockIDs(doc, p, name), route.MessageLabels, channelLayer(requested, name))
 			if layer != (gen.ProfileOverride{}) {
 				channels[name] = layer
 			}
@@ -271,7 +328,7 @@ func retainLabels(dst, source *gen.ProfileOverride, id string, labels []string) 
 		edits = *dst.Changes
 	}
 	for _, old := range *source.Changes {
-		if !projectsLabels(old, id, labels) || declaresLabels(dst, old.Id) {
+		if old.Id != id || !projectsLabels(old, labels) || declaresLabels(dst, old.Id) {
 			continue
 		}
 		i := slices.IndexFunc(edits, func(e gen.MessageBlockChange) bool { return e.Id == old.Id })
@@ -311,10 +368,10 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 	if diags.HasError() {
 		return
 	}
-	retainLegacyProjection(doc, current, p)
+	retainLegacyProjection(doc, current, p, diags)
 }
 
-func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, p *gen.RouteMessageProfile) {
+func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, p *gen.RouteMessageProfile, diags *diag.Diagnostics) {
 	before := *current.MessageProfile
 	after := before
 	if p.RouteOverride != nil {
@@ -325,8 +382,16 @@ func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, 
 	}
 	// Removing a local block must not resurrect a change on its deleted ID.
 	retain := func(dst, source *gen.ProfileOverride, channel string) {
-		id := labelBlockID(doc, before, channel)
-		if id != "" && id == labelBlockID(doc, after, channel) {
+		if dst == nil {
+			return
+		}
+		id, ambiguous := labelPin(source, labelBlockIDs(doc, before, channel), current.MessageLabels, dst)
+		if ambiguous {
+			diags.AddAttributeError(path.Root("message_profile"), "Ambiguous legacy label selection",
+				"Several Labels blocks have the same list. Keep each selection explicitly by block ID before replacing this layer.")
+			return
+		}
+		if id != "" && slices.Contains(labelBlockIDs(doc, after, channel), id) {
 			retainLabels(dst, source, id, current.MessageLabels)
 		}
 	}
@@ -346,6 +411,10 @@ func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, 
 // omitted. An inheritor without a change of choice cannot become incompatible.
 func routeOperation(prior routeSettings, owner types.String, choice *gen.RouteMessageProfile, diags *diag.Diagnostics) gen.ProfileChange {
 	var op gen.ProfileChange
+	validateOwnerID(owner, diags)
+	if diags.HasError() {
+		return op
+	}
 	if !known(prior.MessageProfile) {
 		if choice != nil {
 			diags.AddError("Cannot read the Route's Message profile", "Check profile read access and run a new plan with refresh.")
@@ -526,7 +595,7 @@ func (r *defaultRouteResource) planAdoption(ctx context.Context, cfg tfsdk.Confi
 		diags.Append(s.Object.ErrorDiagnostics(ctx, "read", err)...)
 		return
 	}
-	prior := routeSettingsOf(ctx, r.client, read, tag, routeSettings{}, diags)
+	prior := routeSettingsOf(ctx, read, tag, routeSettings{}, diags)
 	diags.Append(resp.Plan.SetAttribute(ctx, path.Root("id"), prior.ID)...)
 	owner := config.OwningTeamID
 	if owner.IsNull() {

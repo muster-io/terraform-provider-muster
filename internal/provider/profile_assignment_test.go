@@ -6,6 +6,7 @@ package provider
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -159,7 +160,7 @@ func TestMessageProfileLegacyProjection(t *testing.T) {
 	}
 	submit := assignmentInput(state, &d)
 	submit.RouteChannels = &gen.ProfileChannels{}
-	retainLegacyProjection(doc, &route, submit)
+	retainLegacyProjection(doc, &route, submit, &d)
 	channel, _ := json.Marshal(submit.RouteChannels)
 	if string(channel) != `{"telegram":{"changes":[{"id":"MB1","settings":{"labels":["service"]}}]}}` {
 		t.Fatalf("reset retained Alerts or lost the channel Labels pin: %s", channel)
@@ -177,11 +178,70 @@ func TestMessageProfileLocalLabelIdentity(t *testing.T) {
 	}
 	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "alerts"}}, ProfileChannels: &gen.ProfileChannels{"telegram": label("MB2")}}
 	p := gen.RouteMessageProfile{RouteChannels: &gen.ProfileChannels{"slack": label("MB3")}}
-	if labelBlockID(doc, p, "") != "" || labelBlockID(doc, p, "telegram") != "MB2" || labelBlockID(doc, p, "slack") != "MB3" {
+	if len(labelBlockIDs(doc, p, "")) != 0 || !slices.Equal(labelBlockIDs(doc, p, "telegram"), []string{"MB2"}) || !slices.Equal(labelBlockIDs(doc, p, "slack"), []string{"MB3"}) {
 		t.Fatal("wrong channel occurrence")
 	}
 	p.RouteOverride = new(label("MB4"))
-	if labelBlockID(doc, p, "") != "MB4" || labelBlockID(doc, p, "bridge") != "MB4" || labelBlockID(doc, p, "slack") != "" {
+	if !slices.Equal(labelBlockIDs(doc, p, ""), []string{"MB4"}) || !slices.Equal(labelBlockIDs(doc, p, "bridge"), []string{"MB4"}) || !slices.Equal(labelBlockIDs(doc, p, "slack"), []string{"MB4", "MB3"}) {
 		t.Fatal("missing or ambiguous local occurrence")
+	}
+}
+
+func TestMessageProfileRepeatedLabels(t *testing.T) {
+	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "labels"}}}
+	pin := func(id string) gen.MessageBlockChange {
+		return gen.MessageBlockChange{Id: id, Settings: &map[string]any{"labels": []any{"service"}}}
+	}
+	before := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Changes: &[]gen.MessageBlockChange{pin("MB1")}}}
+	current := gen.Route{OwnMessageLabels: true, MessageLabels: []string{"service"}, MessageProfile: &before}
+	second := []gen.MessageBlock{{Id: "MB2", Kind: "labels", Settings: map[string]any{"source": "group"}}}
+	next := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second}}
+	var d diag.Diagnostics
+	retainLegacyProjection(doc, &current, &next, &d)
+	if d.HasError() || !declaresLabels(next.RouteOverride, "MB1") || declaresLabels(next.RouteOverride, "MB2") {
+		t.Fatal("lost or moved the saved Labels pin")
+	}
+	current.MessageProfile = &next
+	third := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second, Thread: &map[string]any{"limit": 2}}}
+	retainLegacyProjection(doc, &current, &third, &d)
+	if d.HasError() || !declaresLabels(third.RouteOverride, "MB1") {
+		t.Fatal("next replacement lost the pin in a repeated kind")
+	}
+	*next.RouteOverride.Changes = append(*next.RouteOverride.Changes, pin("MB2"))
+	reset := gen.RouteMessageProfile{RouteOverride: &gen.ProfileOverride{Blocks: &second}}
+	retainLegacyProjection(doc, &current, &reset, &d)
+	if !d.HasError() || reset.RouteOverride.Changes != nil {
+		t.Fatal("guessed between two matching pins")
+	}
+}
+
+func TestMessageProfileChangeIDs(t *testing.T) {
+	var op gen.ProfileChange
+	op.OwningTeamId.Set("TM1")
+	op.ProfileId.Set("MP1")
+	op.DefaultProfileId = new("MP2")
+	op.RouteId = new("RT1")
+	op.BlockId = new("MB1")
+	op.ResetRouteIds = &[]string{"RT2"}
+	replacement := gen.ProfileReplacement{RouteId: "RT3"}
+	replacement.ProfileId.Set("MP3")
+	op.Replacements = &[]gen.ProfileReplacement{replacement}
+	var d diag.Diagnostics
+	validateChangeIDs(op, &d)
+	if d.HasError() {
+		t.Fatal(d)
+	}
+	op.OwningTeamId.Set("tm1")
+	op.ProfileId.Set("mp1")
+	op.DefaultProfileId = new("mp2")
+	op.RouteId = new("rt1")
+	op.BlockId = new("mb1")
+	op.ResetRouteIds = &[]string{"rt2"}
+	replacement.RouteId = "rt3"
+	replacement.ProfileId.Set("mp3")
+	op.Replacements = &[]gen.ProfileReplacement{replacement}
+	validateChangeIDs(op, &d)
+	if len(d.Errors()) != 8 {
+		t.Fatalf("expected each ID to be rejected: %v", d)
 	}
 }

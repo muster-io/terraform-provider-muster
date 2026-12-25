@@ -15,6 +15,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -41,7 +42,7 @@ type fakeRouting struct {
 	listVersion int
 }
 
-const fakeDefaultRoute = "RT00000DEFAULT"
+const fakeDefaultRoute = "RT0000000000DF"
 
 var fakeGroupKey = []any{"alertname", "severity", "cluster"}
 
@@ -362,6 +363,120 @@ func TestRouteResource_schema(t *testing.T) {
 	for _, name := range []string{"name", "matchers", "profile", "position"} {
 		if _, ok := d.sch.Attributes[name]; ok {
 			t.Errorf("%s is an attribute of the Default route", name)
+		}
+	}
+}
+
+func TestRouteResource_noncanonicalOwner(t *testing.T) {
+	for _, name := range []string{"muster_route", "muster_default_route"} {
+		t.Run(name, func(t *testing.T) {
+			f := newFakeRouting(t)
+			h := fakeHarness(t, name, f.fakeMuster)
+			cfg := map[string]any{}
+			if name == "muster_route" {
+				cfg = routeConfig("Payments", nil)
+			}
+			state, d := h.create(cfg)
+			mustOK(t, d)
+			writes := f.writeCount()
+			cfg["owning_team_id"] = "tm000000000001"
+			errorAt(t, h.validate(cfg, true), path.Root("owning_team_id"), "Noncanonical owning Team ID")
+			_, d = h.update(state, cfg)
+			errorAt(t, d, path.Root("owning_team_id"), "Noncanonical owning Team ID")
+			if writes != f.writeCount() {
+				t.Fatal("invalid owner reached the Route update")
+			}
+		})
+	}
+}
+
+func TestRouteResource_profileReadAfterWrite(t *testing.T) {
+	for _, resourceName := range []string{"muster_route", "muster_default_route"} {
+		for _, failed := range []string{"/message-profiles", "/message-profiles/MP1"} {
+			t.Run(resourceName+failed, func(t *testing.T) {
+				routes := newFakeRouting(t)
+				mux := http.NewServeMux()
+				mux.HandleFunc("GET /api/v1/route-profiles", routes.profiles)
+				mux.HandleFunc("GET /api/v1/message-profiles", func(w http.ResponseWriter, _ *http.Request) {
+					fakeJSON(w, http.StatusOK, "", map[string]any{"items": []any{}, "default_message_profile_id": "MP1"})
+				})
+				mux.HandleFunc("GET /api/v1/message-profiles/MP1", func(w http.ResponseWriter, _ *http.Request) {
+					fakeJSON(w, http.StatusOK, `"1"`, map[string]any{"id": "MP1", "document": map[string]any{
+						"blocks": []any{map[string]any{"id": "MB1", "kind": "labels", "settings": map[string]any{}}},
+					}})
+				})
+				legacy := map[string]any{"own_message_labels": true, "message_labels": []any{"service"}}
+				cfg := legacy
+				id := fakeDefaultRoute
+				var writes atomic.Int32
+				if resourceName == "muster_route" {
+					cfg = routeConfig("Payments", legacy)
+					id = "RT1"
+				}
+				route := maps.Clone(routes.objects[fakeDefaultRoute])
+				route["id"], route["is_default"], route["etag"] = id, id == fakeDefaultRoute, `"2"`
+				route["own_message_labels"], route["message_labels"], route["managed_by"] = true, legacy["message_labels"], "terraform"
+				p := map[string]any{"profile_id": nil, "route_override": map[string]any{
+					"thread":  map[string]any{"limit": 4},
+					"changes": []any{map[string]any{"id": "MB1", "settings": map[string]any{"labels": []any{"service"}}}},
+				}}
+				if failed == "/message-profiles/MP1" {
+					p["profile_id"] = "MP1"
+				}
+				route["message_profile"] = p
+				if id != fakeDefaultRoute {
+					route["name"], route["matchers"] = cfg["name"], cfg["matchers"]
+					mux.HandleFunc("POST /api/v1/routes", func(w http.ResponseWriter, _ *http.Request) {
+						writes.Add(1)
+						fakeJSON(w, http.StatusCreated, `"2"`, route)
+					})
+					mux.HandleFunc("GET /api/v1/routes/"+id, func(w http.ResponseWriter, _ *http.Request) {
+						fakeJSON(w, http.StatusOK, `"2"`, route)
+					})
+				} else {
+					mux.HandleFunc("GET /api/v1/routes", func(w http.ResponseWriter, r *http.Request) {
+						if writes.Load() == 0 {
+							routes.listRoutes(w, r)
+							return
+						}
+						fakeJSON(w, http.StatusOK, `"2"`, map[string]any{"items": []any{route}})
+					})
+					mux.HandleFunc("PUT /api/v1/routes/"+id, func(w http.ResponseWriter, _ *http.Request) {
+						writes.Add(1)
+						fakeJSON(w, http.StatusOK, `"2"`, route)
+					})
+				}
+				f := profileServer(t, mux)
+				h := fakeHarness(t, resourceName, f)
+				failRead := func() {
+					for range 1 + client.MaxReadRetries {
+						f.failNext(http.MethodGet, failed, http.StatusServiceUnavailable, "temporarily_unavailable", "")
+					}
+				}
+				failRead()
+				state, d := h.create(cfg)
+				mustOK(t, d)
+				if len(d.Warnings()) != 1 || !strings.Contains(d.Warnings()[0].Detail(), "503") {
+					t.Fatal("missing 503 warning after successful Route write")
+				}
+				if state.Raw.IsNull() || stringAt(t, state, path.Root("id")).ValueString() != id ||
+					stringAt(t, state, path.Root("etag")).ValueString() != `"2"` || stringAt(t, state, path.Root("managed_by")).ValueString() != "terraform" {
+					t.Fatal("lost committed Route identity, ETag or management mark after failed lookup")
+				}
+				failRead()
+				stale, d := h.read(state)
+				hasError(t, d, "503")
+				if !stale.Raw.Equal(state.Raw) {
+					t.Fatal("a failed refresh discarded the saved Route")
+				}
+				fresh, d := h.read(stale)
+				mustOK(t, d)
+				layer := path.Root("message_profile").AtName("route_override")
+				if writes.Load() != 1 || stringAt(t, fresh, path.Root("id")).ValueString() != id || stringAt(t, fresh, path.Root("etag")).ValueString() != `"2"` ||
+					stringAt(t, fresh, layer.AtName("thread")).ValueString() != `{"limit":4}` || !attribute[types.List](t, fresh, layer.AtName("changes")).IsNull() {
+					t.Fatal("refresh did not recover the committed assignment in one write")
+				}
+			})
 		}
 	}
 }
@@ -1353,6 +1468,18 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 			both := initial + layer(`changes = [{id = "MB000000000003", settings = jsonencode({labels = ["service"]})}]`)
 			reset := initial + layer("")
 			changed := parent("cluster") + layer("")
+			const addLabels = `blocks = [{id = "MB000000000004", kind = "labels", settings = jsonencode({source = "common"})}]`
+			repeated := parent("cluster") + layer(addLabels)
+			edited := parent("cluster") + layer(addLabels+`,thread = jsonencode({limit = 2})`)
+			verifyRepeated := helperresource.ComposeTestCheckFunc(check("cluster", false),
+				checkRoute(t, c, &id, func(r map[string]any) error {
+					p := r["message_profile"].(map[string]any)
+					local := p["route_override"].(map[string]any)
+					if jsonValue(local["blocks"]) != `[{"id":"MB000000000004","kind":"labels","settings":{"source":"common"}}]` {
+						return fmt.Errorf("second Labels block missing on %s", id)
+					}
+					return nil
+				}))
 			empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
 			helperresource.Test(t, helperresource.TestCase{
 				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
@@ -1363,6 +1490,12 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 					{Config: both, ConfigPlanChecks: empty},
 					{Config: reset, Check: check("namespace", false)},
 					{Config: reset, ConfigPlanChecks: empty},
+					{Config: changed, Check: check("cluster", false)},
+					{Config: changed, ConfigPlanChecks: empty},
+					{Config: repeated, Check: verifyRepeated},
+					{Config: repeated, ConfigPlanChecks: empty},
+					{Config: edited, Check: verifyRepeated},
+					{Config: edited, ConfigPlanChecks: empty},
 					{Config: changed, Check: check("cluster", false)},
 					{Config: changed, ConfigPlanChecks: empty},
 					{Config: parent("cluster") + route("  message_profile = { inherit = true }")},

@@ -670,6 +670,14 @@ func (r *organizationResource) presentationReady(ctx context.Context, cfg organi
 		diags.AddAttributeError(path.Root("default_message_profile_id"), "Noncanonical Message profile ID", profileIDHint)
 		return false
 	}
+	if fullyKnown(ctx, cfg.ResetRoutes) {
+		if ids, ok := asList[string](ctx, cfg.ResetRoutes, diags); ok {
+			validateChangeIDs(gen.ProfileChange{ResetRouteIds: &ids}, diags)
+		}
+		if diags.HasError() {
+			return false
+		}
+	}
 	if !cfg.ResetRoutes.IsNull() && cfg.DefaultProfile.IsNull() {
 		diags.AddAttributeError(path.Root("reset_route_ids"), "Missing replacement default", "Set default_message_profile_id when choosing Routes to reset.")
 		return false

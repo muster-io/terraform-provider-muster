@@ -296,6 +296,9 @@ func routePolicyAttributes(kept bool) map[string]schema.Attribute {
 // and a Route of its own labels needs them (requireLabels). An attribute that is unknown passes.
 func validateMessageLabels(ctx context.Context, req resource.ValidateConfigRequest,
 	resp *resource.ValidateConfigResponse, requireLabels bool) {
+	var owner types.String
+	resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("owning_team_id"), &owner)...)
+	validateOwnerID(owner, &resp.Diagnostics)
 	assignment := configuredAssignment(ctx, req.Config, &resp.Diagnostics)
 	if fullyKnown(ctx, assignment) {
 		assignmentInput(assignment, &resp.Diagnostics)
@@ -489,6 +492,7 @@ func owningTeamOf(r *gen.Route) *string {
 // applyTo writes the known attributes of s onto the request body in; one that is unknown keeps the body's value, the
 // read's on the Default route. A null owning_team_id clears the owner.
 func (s routeSettings) applyTo(ctx context.Context, in *gen.RouteInput, diags *diag.Diagnostics) {
+	validateOwnerID(s.OwningTeamID, diags)
 	if v := pointerOf[string](s.Description); v != nil {
 		in.Description = v
 	}
@@ -592,7 +596,7 @@ func (m routePolicyModel) applyTo(ctx context.Context, p *gen.RoutePolicy, diags
 
 // routeSettingsOf is the state of the Route r as read, with its etag: the labels in the message only when they are
 // the Route's own, since the computed ones follow the Organization's settings.
-func routeSettingsOf(ctx context.Context, c *client.Client, r *gen.Route, etag string, prior routeSettings, diags *diag.Diagnostics) routeSettings {
+func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, prior routeSettings, diags *diag.Diagnostics) routeSettings {
 	if etag == "" && r.Etag != nil {
 		etag = *r.Etag
 	}
@@ -610,8 +614,14 @@ func routeSettingsOf(ctx context.Context, c *client.Client, r *gen.Route, etag s
 		chains = append(chains, routeChainEntryModel{ChainID: types.StringValue(e.ChainId),
 			SeverityCondition: types.StringValue(conditionOf(e.SeverityCondition))})
 	}
+	assignment := r.MessageProfile
+	if r.OwnMessageLabels && assignment != nil {
+		declared := declaredLayers(ctx, prior.MessageProfile, diags)
+		declared.ProfileId = assignment.ProfileId
+		assignment = &declared
+	}
 	s := routeSettings{ManagedBy: nullableStringOf(r.ManagedBy), Review: prior.Review,
-		MessageProfile: routeAssignmentState(ctx, c, r, prior.MessageProfile, diags),
+		MessageProfile: assignmentState(ctx, assignment, prior.MessageProfile, diags),
 		ID:             types.StringValue(r.Id), ETag: types.StringValue(etag),
 		Description: types.StringValue(description), MinimumSeverity: types.StringValue(string(r.MinimumSeverity)),
 		GroupKey:           listOf(ctx, nil, r.GroupKey, diags),

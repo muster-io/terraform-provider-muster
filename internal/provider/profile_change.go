@@ -68,6 +68,38 @@ func onlyProfileChange(req resource.ModifyPlanRequest, resp *resource.ModifyPlan
 	return !resp.Diagnostics.HasError()
 }
 
+func validateOwnerID(owner types.String, diags *diag.Diagnostics) {
+	if known(owner) && !canonicalProfileID(owner.ValueString()) {
+		diags.AddAttributeError(path.Root("owning_team_id"), "Noncanonical owning Team ID", profileIDHint)
+	}
+}
+
+// The server normalizes aliases in every public ID. Check the complete
+// operation before review and again when applying a saved plan.
+func validateChangeIDs(op gen.ProfileChange, diags *diag.Diagnostics) {
+	check := func(field string, id types.String) {
+		if known(id) && !canonicalProfileID(id.ValueString()) {
+			diags.AddError("Noncanonical public ID in "+field, profileIDHint)
+		}
+	}
+	validateOwnerID(nullableStringOf(op.OwningTeamId), diags)
+	check("route_id", stringOf(op.RouteId))
+	check("profile_id", nullableStringOf(op.ProfileId))
+	check("default_profile_id", stringOf(op.DefaultProfileId))
+	check("block_id", stringOf(op.BlockId))
+	if op.Replacements != nil {
+		for i, item := range *op.Replacements {
+			check(fmt.Sprintf("replacements[%d].route_id", i), types.StringValue(item.RouteId))
+			check(fmt.Sprintf("replacements[%d].profile_id", i), nullableStringOf(item.ProfileId))
+		}
+	}
+	if op.ResetRouteIds != nil {
+		for i, id := range *op.ResetRouteIds {
+			check(fmt.Sprintf("reset_route_ids[%d]", i), types.StringValue(id))
+		}
+	}
+}
+
 func impactText(p gen.ProfileImpact) string {
 	p.Confirmation = nil
 	text, _ := json.MarshalIndent(p, "", "  ")
@@ -136,6 +168,7 @@ func analyzeProfileChange(ctx context.Context, c *client.Client, o Object, etag 
 // A delete has no planned attributes, so keep the complete request in planned private data.
 func reviewProfileChange(ctx context.Context, c *client.Client, o Object, etag string, op gen.ProfileChange,
 	resp *resource.ModifyPlanResponse) *gen.ProfileImpact {
+	validateChangeIDs(op, &resp.Diagnostics)
 	if op.Action != gen.DeleteProfile {
 		resp.Diagnostics.Append(RequireManagedBy(&op)...)
 	}
@@ -200,6 +233,10 @@ func (p profileReview) matches(op gen.ProfileChange, etag string) bool {
 
 func applyProfileChange(ctx context.Context, c *client.Client, o Object, etag string, op gen.ProfileChange,
 	private changePrivate, plan *tfsdk.Plan, diags *diag.Diagnostics) {
+	validateChangeIDs(op, diags)
+	if diags.HasError() {
+		return
+	}
 	if op.Action != gen.DeleteProfile {
 		diags.Append(RequireManagedBy(&op)...)
 	}

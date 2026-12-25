@@ -123,14 +123,16 @@ func (m messageProfileModel) validate(ctx context.Context, diags *diag.Diagnosti
 	if known(m.Name) && strings.TrimSpace(m.Name.ValueString()) != m.Name.ValueString() {
 		diags.AddAttributeError(path.Root("name"), "Invalid Message profile name", "Remove leading and trailing whitespace.")
 	}
-	if known(m.Owner) && !canonicalProfileID(m.Owner.ValueString()) {
-		diags.AddAttributeError(path.Root("owning_team_id"), "Noncanonical owning Team ID", profileIDHint)
-	}
+	validateOwnerID(m.Owner, diags)
 	if fullyKnown(ctx, m.Document) {
 		decodeProfile(m.Document, &gen.MessageProfileDocument{}, diags)
 	}
 	if fullyKnown(ctx, m.Replacements) && fullyKnown(ctx, m.Reset) {
-		m.replacements(ctx, &gen.ProfileChange{}, diags)
+		var op gen.ProfileChange
+		m.replacements(ctx, &op, diags)
+		if !diags.HasError() {
+			validateChangeIDs(op, diags)
+		}
 	}
 }
 
