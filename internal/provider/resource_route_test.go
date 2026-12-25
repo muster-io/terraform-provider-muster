@@ -1374,6 +1374,7 @@ func TestAccMessageProfileRouteLayers(t *testing.T) {
 					{Config: withLabels("service", 3), Check: helperresource.ComposeTestCheckFunc(captureID(address, &id), legacy("service", 3))},
 					{Config: withLabels("service", 3), ConfigPlanChecks: empty},
 					{Config: withLabels("namespace", 3), Check: legacy("namespace", 3)},
+					{Config: withLabels("namespace", 3), ConfigPlanChecks: empty, Check: legacy("namespace", 3)},
 					{Config: withLabels("namespace", 4), Check: legacy("namespace", 4)},
 					{Config: withLabels("namespace", 4), ConfigPlanChecks: empty},
 					{Config: both, Check: helperresource.ComposeTestCheckFunc(
@@ -1422,7 +1423,7 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 			}
 			parent := func(label string) string {
 				return operationsProfileConfig(slug, fmt.Sprintf(`
-      { id = "MB000000000002", kind = "labels", settings = jsonencode({source = "group"}) },
+      { id = "MB000000000002", kind = "labels", settings = jsonencode({source = "group", labels = ["namespace"]}) },
       { id = "MB000000000003", kind = "alerts", settings = jsonencode({labels = [%q]}) },
 `, label))
 			}
@@ -1439,9 +1440,10 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 			check := func(wantParent string, wantAlerts bool) helperresource.TestCheckFunc {
 				return checkRoute(t, c, &id, func(r map[string]any) error {
 					p := r["message_profile"].(map[string]any)
-					local := p["route_override"].(map[string]any)
+					local, _ := p["route_override"].(map[string]any)
 					changes := map[string]any{}
-					for _, entry := range local["changes"].([]any) {
+					entries, _ := local["changes"].([]any)
+					for _, entry := range entries {
 						edit := entry.(map[string]any)
 						changes[edit["id"].(string)] = edit["settings"]
 					}
@@ -1458,6 +1460,9 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 						return err
 					}
 					checkResponse(t, doc.HTTPResponse, doc.Body)
+					if jsonValue(doc.JSON200.Document.Blocks[1].Settings["labels"]) != `["namespace"]` {
+						return fmt.Errorf("wrong Labels selection on parent")
+					}
 					if jsonValue(doc.JSON200.Document.Blocks[2].Settings["labels"]) != jsonValue([]string{wantParent}) {
 						return fmt.Errorf("wrong Alerts labels on parent")
 					}
@@ -1467,6 +1472,11 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 			initial := parent("namespace")
 			both := initial + layer(`changes = [{id = "MB000000000003", settings = jsonencode({labels = ["service"]})}]`)
 			reset := initial + layer("")
+			const sameLabels = `changes = [{id = "MB000000000002", settings = jsonencode({labels = ["service"]})}]`
+			explicit := initial + layer(sameLabels)
+			conflict := initial + layer(strings.Replace(sameLabels, "service", "pod", 1))
+			var snapshot map[string]any
+			var tag, audit string
 			changed := parent("cluster") + layer("")
 			const addLabels = `blocks = [{id = "MB000000000004", kind = "labels", settings = jsonencode({source = "common"})}]`
 			repeated := parent("cluster") + layer(addLabels)
@@ -1488,6 +1498,15 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 				{Config: both, ConfigPlanChecks: empty},
 				{Config: reset, Check: check("namespace", false)},
 				{Config: reset, ConfigPlanChecks: empty},
+				{Config: explicit, Check: helperresource.ComposeTestCheckFunc(check("namespace", false),
+					helperresource.TestCheckResourceAttr(address, "message_profile.route_override.changes.0.id", "MB000000000002"))},
+				{Config: explicit, ConfigPlanChecks: empty},
+				{PreConfig: func() {
+					snapshot, tag = readRoute(t, c, id)
+					audit = latestProfileAudit(t, c, id)
+				}, Config: conflict, ExpectError: spaced("Conflicting Route label selections")},
+				{PreConfig: func() { checkRefusedAssignment(t, c, snapshot, tag, audit) }, Config: reset, Check: check("namespace", false)},
+				{Config: reset, ConfigPlanChecks: empty, Check: check("namespace", false)},
 				{Config: changed, Check: check("cluster", false)},
 				{Config: changed, ConfigPlanChecks: empty},
 				{Config: repeated, Check: verifyRepeated},
@@ -1590,6 +1609,110 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 			}
 			steps = append(steps, helperresource.TestStep{Config: parent("cluster") + route("  message_profile = { inherit = true }")})
 			helperresource.Test(t, helperresource.TestCase{ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories, Steps: steps})
+		})
+	}
+}
+
+// Persist an import with equal selections on two blocks, then remove the
+// local block and both layers. The common list must still be the Route's.
+func TestAccMessageProfileImportedLabels(t *testing.T) {
+	for _, address := range []string{routeResource, defaultRouteResource} {
+		t.Run(address, func(t *testing.T) {
+			c := accTest(t)
+			slug := "tf-acc-" + randomString(8)
+			compact := builtinProfileID(t, c, "compact")
+			var id, importID string
+			body := fmt.Sprintf(`
+  own_message_labels = true
+  message_labels = ["service"]
+  message_profile = {
+    profile_id = %q
+    route_override = {}
+    route_channels = {}
+  }
+`, compact)
+			cfg := acctest.ProviderConfig
+			if address == defaultRouteResource {
+				before := keepDefaultRoute(t, c)
+				id, importID = before["id"].(string), "default"
+				cfg += defaultRouteHCL(body)
+				t.Cleanup(func() {
+					changeRoute(t, c, id, func(in map[string]any) {
+						in["own_message_labels"] = false
+						delete(in, "message_labels")
+						in["message_profile"] = map[string]any{"route_override": map[string]any{}, "route_channels": map[string]any{}}
+					})
+					changeRoute(t, c, id, func(in map[string]any) { in["message_profile"] = before["message_profile"] })
+				})
+			} else {
+				id = createRoute(t, c, slug)
+				importID = id
+				cfg += fmt.Sprintf(`
+resource "muster_route" "this" {
+  name = %q
+  profile = "paging"
+  matchers = [{label = "tf_acc", op = "=", value = %q}]
+%s
+}
+`, slug, slug, body)
+			}
+			changeRoute(t, c, id, func(in map[string]any) {
+				in["message_profile"] = map[string]any{"profile_id": compact}
+				in["own_message_labels"] = true
+				in["message_labels"] = []string{"service"}
+			})
+			single, _ := readRoute(t, c, id)
+			override, _ := single["message_profile"].(map[string]any)["route_override"].(map[string]any)
+			entries, _ := override["changes"].([]any)
+			if len(entries) != 1 || jsonValue(entries[0].(map[string]any)["settings"]) != `{"labels":["service"]}` {
+				t.Fatal("missing Compact label selection")
+			}
+			first := entries[0].(map[string]any)["id"].(string)
+			const second = "MB000000000004"
+			changes := []map[string]any{}
+			for _, block := range []string{first, second} {
+				changes = append(changes, map[string]any{"id": block, "settings": map[string]any{"labels": []string{"service"}}})
+			}
+			changeRoute(t, c, id, func(in map[string]any) {
+				in["message_profile"] = map[string]any{
+					"route_override": map[string]any{
+						"blocks":  []map[string]any{{"id": second, "kind": "labels", "settings": map[string]any{"source": "common"}}},
+						"changes": changes,
+					},
+					"route_channels": map[string]any{"telegram": map[string]any{"changes": changes}},
+				}
+			})
+			before, tag := readRoute(t, c, id)
+			audit := latestProfileAudit(t, c, id)
+			check := checkRoute(t, c, &id, func(r map[string]any) error {
+				p := r["message_profile"].(map[string]any)
+				want := map[string]any{"changes": changes[:1]}
+				if p["profile_id"] != compact || r["own_message_labels"] != true || jsonValue(r["message_labels"]) != `["service"]` || jsonValue(p["route_override"]) != jsonValue(want) || p["route_channels"] != nil {
+					return fmt.Errorf("moving from two Labels blocks to one lost the common list or retained a channel")
+				}
+				return nil
+			})
+			helperresource.Test(t, helperresource.TestCase{
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				Steps: []helperresource.TestStep{
+					{Config: cfg, ResourceName: address, ImportState: true, ImportStateId: importID, ImportStatePersist: true,
+						ImportStateCheck: func(states []*terraform.InstanceState) error {
+							if len(states) != 1 {
+								return fmt.Errorf("expected one imported Route")
+							}
+							for _, layer := range []string{"route_override", "route_channels.telegram"} {
+								for i, block := range []string{first, second} {
+									if states[0].Attributes[fmt.Sprintf("message_profile.%s.changes.%d.id", layer, i)] != block {
+										return fmt.Errorf("missing imported block %s in %s", block, layer)
+									}
+								}
+							}
+							return nil
+						}},
+					{PreConfig: func() { checkRefusedAssignment(t, c, before, tag, audit) }, Config: cfg, Check: check},
+					{Config: cfg, Check: check, ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+				},
+			})
 		})
 	}
 }

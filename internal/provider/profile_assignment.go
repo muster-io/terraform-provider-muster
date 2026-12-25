@@ -179,7 +179,11 @@ func projectsLabels(edit gen.MessageBlockChange, labels []string) bool {
 	if edit.Settings == nil {
 		return false
 	}
-	values, ok := (*edit.Settings)["labels"].([]any)
+	return equalLabelList((*edit.Settings)["labels"], labels)
+}
+
+func equalLabelList(value any, labels []string) bool {
+	values, ok := value.([]any)
 	if !ok || len(values) != len(labels) {
 		return false
 	}
@@ -341,31 +345,63 @@ func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, ro
 	return assignmentState(ctx, &p, prior, diags)
 }
 
-// Replacing a layer must retain any existing legacy label pin. The server
-// binds a changed list to its block, but an unchanged list is a no-op.
-func retainLabels(dst, source *gen.ProfileOverride, id string, labels []string) {
-	if dst == nil || source == nil || source.Changes == nil {
-		return
+// A Route-local change overrides settings on a Route-local block too.
+func localLabelSelection(layer *gen.ProfileOverride, id string) any {
+	if layer.Changes != nil {
+		for _, edit := range *layer.Changes {
+			if edit.Id == id && edit.Settings != nil {
+				if list, ok := (*edit.Settings)["labels"]; ok {
+					return list
+				}
+			}
+		}
 	}
+	if layer.Blocks != nil {
+		for _, block := range *layer.Blocks {
+			if block.Id == id {
+				return block.Settings["labels"]
+			}
+		}
+	}
+	return nil
+}
+
+func checkLabelSelection(layer *gen.ProfileOverride, channel, id string, labels []string, diags *diag.Diagnostics) bool {
+	list := localLabelSelection(layer, id)
+	if list == nil {
+		return false
+	}
+	if !equalLabelList(list, labels) {
+		root := path.Root("message_profile")
+		at := root.AtName("route_override")
+		if channel != "" {
+			at = root.AtName("route_channels").AtMapKey(channel)
+		}
+		diags.AddAttributeError(at, "Conflicting Route label selections",
+			"Labels block "+id+" conflicts with message_labels. Use the same list in both settings or remove the block's labels setting.")
+	}
+	return true
+}
+
+func bindLabels(dst *gen.ProfileOverride, id string, labels []string) {
 	var edits []gen.MessageBlockChange
 	if dst.Changes != nil {
 		edits = *dst.Changes
 	}
-	for _, old := range *source.Changes {
-		if old.Id != id || !projectsLabels(old, labels) || declaresLabels(dst, old.Id) {
-			continue
-		}
-		i := slices.IndexFunc(edits, func(e gen.MessageBlockChange) bool { return e.Id == old.Id })
-		if i < 0 {
-			i = len(edits)
-			edits = append(edits, gen.MessageBlockChange{Id: old.Id})
-		}
-		if edits[i].Settings == nil {
-			edits[i].Settings = &map[string]any{}
-		}
-		(*edits[i].Settings)["labels"] = (*old.Settings)["labels"]
-		dst.Changes = &edits
+	i := slices.IndexFunc(edits, func(e gen.MessageBlockChange) bool { return e.Id == id })
+	if i < 0 {
+		i = len(edits)
+		edits = append(edits, gen.MessageBlockChange{Id: id})
 	}
+	if edits[i].Settings == nil {
+		edits[i].Settings = &map[string]any{}
+	}
+	values := make([]any, len(labels))
+	for i, label := range labels {
+		values[i] = label
+	}
+	(*edits[i].Settings)["labels"] = values
+	dst.Changes = &edits
 }
 
 func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id string, prior types.Object, in *gen.RouteInput, diags *diag.Diagnostics) (retained retainedLabels) {
@@ -396,15 +432,15 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 	if known(prior) {
 		declared = new(declaredLayers(ctx, prior, diags))
 	}
-	retained = retainLegacyProjection(doc, current, declared, p, diags)
-	if in.MessageLabels != nil && !slices.Equal(current.MessageLabels, *in.MessageLabels) {
-		// A changed legacy list is bound anew by the server.
-		return nil
+	labels := current.MessageLabels
+	if in.MessageLabels != nil {
+		labels = *in.MessageLabels
 	}
-	return retained
+	return retainLegacyProjection(doc, current, declared, p, labels, diags)
 }
 
-func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, prior, p *gen.RouteMessageProfile, diags *diag.Diagnostics) retainedLabels {
+func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, prior, p *gen.RouteMessageProfile, labels []string, diags *diag.Diagnostics) retainedLabels {
+	changed := !slices.Equal(labels, current.MessageLabels)
 	retained := retainedLabels{}
 	before := *current.MessageProfile
 	after := before
@@ -413,36 +449,68 @@ func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, 
 	}
 	if p.RouteChannels != nil {
 		after.RouteChannels = p.RouteChannels
-		for channel := range *p.RouteChannels {
-			retained[channel] = ""
-		}
 	}
-	// Removing a local block must not resurrect a change on its deleted ID.
+	common := labelBlockIDs(doc, after, "")
 	retain := func(dst, source *gen.ProfileOverride, channel string) {
 		if dst == nil {
 			return
 		}
 		retained[channel] = ""
+		ids := common
+		if channel != "" {
+			ids = labelBlockIDs(doc, after, channel)
+		}
+		// A single common Labels block determines message_labels. Replacing
+		// its layer must carry the desired list even on a change: removing
+		// the old value and supplying a different list are conflicting edits.
+		// Without a common block, a changed list binds to the channel's own
+		// occurrence. An inherited common block needs no extra channel pin.
+		if len(ids) == 1 && (channel == "" || changed) {
+			id := ids[0]
+			explicit := checkLabelSelection(dst, channel, id, labels, diags)
+			if !explicit && (channel == "" || len(common) == 0) {
+				bindLabels(dst, id, labels)
+				retained[channel] = id
+			}
+			return
+		}
+		if changed || len(ids) == 0 {
+			return
+		}
+		// Other layers preserve only a proven old pin that still has its
+		// block. An explicit channel selection can be reset independently.
 		id, ambiguous := labelPin(source, labelBlockIDs(doc, before, channel), current.MessageLabels, prior, channel)
 		if ambiguous {
 			diags.AddAttributeError(path.Root("message_profile"), "Ambiguous legacy label selection",
 				"Cannot determine which Labels block owns the saved list. Import or refresh the Route and review its selections by block ID before replacing this layer.")
 			return
 		}
-		if id != "" && slices.Contains(labelBlockIDs(doc, after, channel), id) && !declaresLabels(dst, id) {
-			retainLabels(dst, source, id, current.MessageLabels)
+		if id != "" && slices.Contains(ids, id) && !declaresLabels(dst, id) {
+			bindLabels(dst, id, labels)
 			retained[channel] = id
 		}
 	}
 	retain(p.RouteOverride, before.RouteOverride, "")
-	if p.RouteChannels != nil && before.RouteChannels != nil {
-		for name, source := range *before.RouteChannels {
-			layer := (*p.RouteChannels)[name]
-			retain(&layer, &source, name)
-			if layer != (gen.ProfileOverride{}) {
-				(*p.RouteChannels)[name] = layer
+	if p.RouteChannels != nil {
+		for name, layer := range *p.RouteChannels {
+			retain(&layer, routeLayer(&before, name), name)
+			(*p.RouteChannels)[name] = layer
+		}
+		if before.RouteChannels != nil {
+			for name, source := range *before.RouteChannels {
+				if _, kept := (*p.RouteChannels)[name]; kept {
+					continue
+				}
+				var layer gen.ProfileOverride
+				retain(&layer, &source, name)
+				if layer.Changes != nil {
+					(*p.RouteChannels)[name] = layer
+				}
 			}
 		}
+	}
+	if changed {
+		return nil
 	}
 	return retained
 }
