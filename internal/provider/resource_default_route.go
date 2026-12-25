@@ -40,7 +40,8 @@ var defaultRouteSchema = schema.Schema{
 		"attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes " +
 		"none of its settings and only clears its `managed_by` mark. It has the attributes of `muster_route` but " +
 		"`name`, `matchers` and `profile`. Its position, the Destinations and chains as read, the Storm, the counts " +
-		"and the template error are not attributes. Any import id imports it.",
+		"and the template error are not attributes. Any import id imports it. Import before changing the " +
+		"Message profile assignment, even when returning to inheritance without local differences.",
 	Attributes: routeAttributes(true),
 }
 
@@ -134,7 +135,7 @@ func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRe
 	}
 	if route, tag, confirmed := confirmRoute(ctx, r.client, r.singleton().Object, state, plan, req, resp); confirmed {
 		if !resp.Diagnostics.HasError() {
-			m := routeSettingsOf(ctx, route, tag, plan, &resp.Diagnostics)
+			m := routeSettingsOf(ctx, r.client, route, tag, plan, &resp.Diagnostics)
 			if !resp.Diagnostics.HasError() {
 				resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
 			}
@@ -158,7 +159,7 @@ func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan
 	if diags.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, written, writtenETag, plan, diags)
+	m := routeSettingsOf(ctx, r.client, written, writtenETag, plan, diags)
 	if diags.HasError() {
 		return
 	}
@@ -176,7 +177,7 @@ func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadReques
 	if !found || resp.Diagnostics.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, read, etag, prior, &resp.Diagnostics)
+	m := routeSettingsOf(ctx, r.client, read, etag, prior, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}

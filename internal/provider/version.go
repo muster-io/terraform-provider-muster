@@ -46,6 +46,27 @@ func profilesReady(ctx context.Context, c *client.Client, diags *diag.Diagnostic
 	return true
 }
 
+// The upgrade endpoint checks system-status:read. Only the catalogue
+// establishes that this credential can read a newly created profile.
+func profileCatalogue(ctx context.Context, c *client.Client, diags *diag.Diagnostics) *gen.MessageProfileList {
+	if diags.HasError() {
+		return nil
+	}
+	r, err := c.ListMessageProfilesWithResponse(ctx, &gen.ListMessageProfilesParams{Limit: new(1)})
+	if err == nil {
+		err = client.CheckResponse(r.HTTPResponse, r.Body)
+	}
+	if err != nil {
+		diags.Append(Object{Kind: "Message profile catalogue", Name: c.Endpoint}.ErrorDiagnostics(ctx, "read", err)...)
+		return nil
+	}
+	if r.JSON200 == nil || r.JSON200.DefaultMessageProfileId == "" {
+		diags.AddError("Missing Message profile catalogue", "Check message-profiles:read and run a new plan.")
+		return nil
+	}
+	return r.JSON200
+}
+
 var releaseVersion = regexp.MustCompile(`^v?(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$`)
 
 // parseRelease returns the numbers of a release version MAJOR.MINOR.PATCH, with an optional leading v; anything else,

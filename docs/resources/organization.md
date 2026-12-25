@@ -3,12 +3,12 @@
 page_title: "muster_organization Resource - Muster"
 subcategory: ""
 description: |-
-  The Organization's settings with its default Notification rules (getOrganization, updateOrganization). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their managed_by mark. Any import id imports them.
+  The Organization's settings with its default Notification rules (getOrganization, updateOrganization). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their managed_by mark. Any import id imports them. Import before changing the default Message profile.
 ---
 
 # muster_organization (Resource)
 
-The Organization's settings with its default Notification rules (`getOrganization`, `updateOrganization`). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their `managed_by` mark. Any import id imports them.
+The Organization's settings with its default Notification rules (`getOrganization`, `updateOrganization`). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their `managed_by` mark. Any import id imports them. Import before changing the default Message profile.
 
 ## Example Usage
 
@@ -71,7 +71,7 @@ variable "heartbeat_url" {
 
 - `etag` (String) The object's ETag from Muster's last answer, sent as `If-Match` with every update and delete.
 - `managed_by` (String) The management mark read from Muster. The next apply sets it to terraform, including after import.
-- `profile_change_id` (String) Fingerprint of the last Message profile change reviewed through this resource. A different impact invalidates the plan.
+- `profile_change_id` (String) Fingerprint of the last Message profile review or the original version on direct adoption. A different impact invalidates the plan.
 
 <a id="nestedatt--buttons"></a>
 ### Nested Schema for `buttons`

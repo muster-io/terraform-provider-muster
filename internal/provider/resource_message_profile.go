@@ -7,6 +7,7 @@ import (
 	"context"
 	"maps"
 	"slices"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -49,7 +50,7 @@ func resetRoutesAttribute() schema.ListAttribute {
 }
 
 var messageProfileSchema = schema.Schema{
-	MarkdownDescription: "A custom Message profile. Import by public ID. Transfer or delete one profile or delete one block per plan. Apply replacement choices before removing this resource so destroy can use them from state.",
+	MarkdownDescription: "A custom Message profile. Creation requires message-profiles:read and message-profiles:write. Import by public ID. Transfer or delete one profile or delete one block per plan. Apply replacement choices before removing this resource so destroy can use them from state.",
 	Attributes: map[string]schema.Attribute{
 		"id": schema.StringAttribute{Computed: true, MarkdownDescription: "The Message profile public ID.",
 			PlanModifiers: []planmodifier.String{stringplanmodifier.UseStateForUnknown()}},
@@ -115,11 +116,21 @@ func (r *messageProfileResource) ValidateConfig(ctx context.Context, req resourc
 	if resp.Diagnostics.HasError() {
 		return
 	}
-	if fullyKnown(ctx, cfg.Document) {
-		decodeProfile(cfg.Document, &gen.MessageProfileDocument{}, &resp.Diagnostics)
+	cfg.validate(ctx, &resp.Diagnostics)
+}
+
+func (m messageProfileModel) validate(ctx context.Context, diags *diag.Diagnostics) {
+	if known(m.Name) && strings.TrimSpace(m.Name.ValueString()) != m.Name.ValueString() {
+		diags.AddAttributeError(path.Root("name"), "Invalid Message profile name", "Remove leading and trailing whitespace.")
 	}
-	if fullyKnown(ctx, cfg.Replacements) && fullyKnown(ctx, cfg.Reset) {
-		cfg.replacements(ctx, &gen.ProfileChange{}, &resp.Diagnostics)
+	if known(m.Owner) && !canonicalProfileID(m.Owner.ValueString()) {
+		diags.AddAttributeError(path.Root("owning_team_id"), "Noncanonical owning Team ID", profileIDHint)
+	}
+	if fullyKnown(ctx, m.Document) {
+		decodeProfile(m.Document, &gen.MessageProfileDocument{}, diags)
+	}
+	if fullyKnown(ctx, m.Replacements) && fullyKnown(ctx, m.Reset) {
+		m.replacements(ctx, &gen.ProfileChange{}, diags)
 	}
 }
 
@@ -196,9 +207,19 @@ func (r *messageProfileResource) ModifyPlan(ctx context.Context, req resource.Mo
 	destroy := req.Plan.Raw.IsNull()
 	if !destroy {
 		planManagement(ctx, req, resp)
+		var cfg messageProfileModel
+		resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+		if !resp.Diagnostics.HasError() {
+			cfg.validate(ctx, &resp.Diagnostics)
+		}
+		if resp.Diagnostics.HasError() {
+			return
+		}
 	}
 	if req.State.Raw.IsNull() {
-		profilesReady(ctx, r.client, &resp.Diagnostics)
+		if profilesReady(ctx, r.client, &resp.Diagnostics) {
+			profileCatalogue(ctx, r.client, &resp.Diagnostics)
+		}
 		return
 	}
 	var prior messageProfileModel
@@ -269,6 +290,10 @@ func (r *messageProfileResource) Create(ctx context.Context, req resource.Create
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) || !profilesReady(ctx, r.client, &resp.Diagnostics) {
 		return
 	}
+	plan.validate(ctx, &resp.Diagnostics)
+	if profileCatalogue(ctx, r.client, &resp.Diagnostics) == nil {
+		return
+	}
 	body := gen.CreateMessageProfileInput{Name: plan.Name.ValueString(), Document: &gen.MessageProfileDocument{}}
 	if known(plan.Owner) {
 		body.OwningTeamId.Set(plan.Owner.ValueString())
@@ -322,6 +347,10 @@ func (r *messageProfileResource) Update(ctx context.Context, req resource.Update
 	resp.Diagnostics.Append(req.Plan.Get(ctx, &plan)...)
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
+		return
+	}
+	plan.validate(ctx, &resp.Diagnostics)
+	if resp.Diagnostics.HasError() {
 		return
 	}
 	op := plan.operation(ctx, prior, false, &resp.Diagnostics)

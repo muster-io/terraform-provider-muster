@@ -38,7 +38,7 @@ func managedAttribute() schema.StringAttribute {
 }
 
 func reviewAttribute() schema.StringAttribute {
-	return schema.StringAttribute{Computed: true, MarkdownDescription: "Fingerprint of the last Message profile change reviewed through this resource. A different impact invalidates the plan."}
+	return schema.StringAttribute{Computed: true, MarkdownDescription: "Fingerprint of the last Message profile review or the original version on direct adoption. A different impact invalidates the plan."}
 }
 
 // The mark is a planned change even on a freshly imported, otherwise identical object.
@@ -244,10 +244,12 @@ func applyProfileChange(ctx context.Context, c *client.Client, o Object, etag st
 	}
 }
 
-// A Create request has no private plan data. For a safe direct PUT, keep
-// the reviewed version alongside the fingerprint. A second planning request
-// must reproduce both values. Never put a confirmation in public state.
-func planAdoption(ctx context.Context, tag string, impact *gen.ProfileImpact, resp *resource.ModifyPlanResponse) {
+// Direct adoption is limited to an unchanged choice. Create cannot read
+// planned private data, so any real operation needs import and an update.
+// The prefix excludes plans made before this restriction.
+const adoptionPrefix = "adopt-unchanged:"
+
+func planAdoption(ctx context.Context, tag string, resp *resource.ModifyPlanResponse) {
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -255,19 +257,12 @@ func planAdoption(ctx context.Context, tag string, impact *gen.ProfileImpact, re
 		resp.Diagnostics.AddError("Missing ETag for adoption", "Refresh the singleton before saving this plan.")
 		return
 	}
-	var report string
-	if impact != nil {
-		report = impactText(*impact)
-		resp.Diagnostics.AddWarning("Review Message profile changes before adopting",
-			"Discard this plan and review a new one if .profile_change_id changes.\n"+report)
-	}
-	id := reviewFingerprint([]byte(report)).ValueString() + ":" + tag
-	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("profile_change_id"), types.StringValue(id))...)
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("profile_change_id"), types.StringValue(adoptionPrefix+tag))...)
 }
 
 func adoptionETag(review types.String, diags *diag.Diagnostics) string {
-	digest, tag, ok := strings.Cut(review.ValueString(), ":")
-	if !ok || len(digest) != sha256.Size*2 || tag == "" {
+	tag, ok := strings.CutPrefix(review.ValueString(), adoptionPrefix)
+	if !ok || tag == "" {
 		diags.AddError("Missing planned Message profile version", "Run a new plan before adopting this singleton.")
 		return ""
 	}

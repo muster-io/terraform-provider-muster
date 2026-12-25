@@ -3,12 +3,12 @@
 page_title: "muster_message_profile Resource - Muster"
 subcategory: ""
 description: |-
-  A custom Message profile. Import by public ID. Transfer or delete one profile or delete one block per plan. Apply replacement choices before removing this resource so destroy can use them from state.
+  A custom Message profile. Creation requires message-profiles:read and message-profiles:write. Import by public ID. Transfer or delete one profile or delete one block per plan. Apply replacement choices before removing this resource so destroy can use them from state.
 ---
 
 # muster_message_profile (Resource)
 
-A custom Message profile. Import by public ID. Transfer or delete one profile or delete one block per plan. Apply replacement choices before removing this resource so destroy can use them from state.
+A custom Message profile. Creation requires message-profiles:read and message-profiles:write. Import by public ID. Transfer or delete one profile or delete one block per plan. Apply replacement choices before removing this resource so destroy can use them from state.
 
 ## Example Usage
 
@@ -52,7 +52,7 @@ resource "muster_message_profile" "operations" {
 - `etag` (String) The object's ETag from Muster's last answer, sent as `If-Match` with every update and delete.
 - `id` (String) The Message profile public ID.
 - `managed_by` (String) The management mark read from Muster. The next apply sets it to terraform, including after import.
-- `profile_change_id` (String) Fingerprint of the last Message profile change reviewed through this resource. A different impact invalidates the plan.
+- `profile_change_id` (String) Fingerprint of the last Message profile review or the original version on direct adoption. A different impact invalidates the plan.
 
 <a id="nestedatt--document"></a>
 ### Nested Schema for `document`
@@ -72,7 +72,7 @@ Optional:
 
 Required:
 
-- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `id` (String) A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters).
 - `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
 - `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
 
@@ -85,7 +85,7 @@ Optional:
 - `blocks` (Attributes List) Message blocks in display order. Keep each block's ID when moving it. (see [below for nested schema](#nestedatt--document--profile_channels--blocks))
 - `changes` (Attributes List) Sparse edits and moves by Message block ID. (see [below for nested schema](#nestedatt--document--profile_channels--changes))
 - `order` (List of String) Local order of middle blocks by ID.
-- `reset_thread` (List of String) Thread settings to reset.
+- `reset_thread` (List of String) Thread settings to reset. Omit these keys from thread.
 - `thread` (String) Thread overrides of the Alert style as a JSON object, for example jsonencode({ limit = 3 }).
 
 <a id="nestedatt--document--profile_channels--blocks"></a>
@@ -93,7 +93,7 @@ Optional:
 
 Required:
 
-- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `id` (String) A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters).
 - `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
 - `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
 
@@ -109,7 +109,7 @@ Optional:
 
 - `after` (String) Move after this Message block ID.
 - `before` (String) Move before this Message block ID when the predecessor is absent.
-- `reset` (List of String) Names of settings to reset.
+- `reset` (List of String) Names of settings to reset. Omit these keys from settings.
 - `settings` (String) Settings to pin as a JSON object, including false, empty lists and values equal to the parent.
 
 

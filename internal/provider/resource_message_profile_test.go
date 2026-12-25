@@ -28,7 +28,10 @@ func TestMessageProfileLifecycle(t *testing.T) {
 	var mu sync.Mutex
 	var stored map[string]any
 	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/message-profiles", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("GET /api/v1/message-profiles", func(w http.ResponseWriter, _ *http.Request) {
+		fakeJSON(w, http.StatusOK, "", map[string]any{"items": []any{}, "default_message_profile_id": "MP0"})
+	})
+	mux.HandleFunc("POST /api/v1/message-profiles", func(w http.ResponseWriter, r *http.Request) {
 		mu.Lock()
 		defer mu.Unlock()
 		if r.Method != http.MethodPost {
@@ -66,6 +69,38 @@ func TestMessageProfileLifecycle(t *testing.T) {
 	h := fakeHarness(t, "muster_message_profile", f)
 	cfg := map[string]any{"name": "Operations", "document": profileDocumentConfig()}
 	mustOK(t, h.validate(cfg, true))
+	for _, bad := range []map[string]any{
+		{"name": " Operations ", "document": profileDocumentConfig()},
+		{"name": "Operations", "owning_team_id": "tm000000000001", "document": profileDocumentConfig()},
+		{"name": "Operations", "document": map[string]any{"blocks": []any{map[string]any{"id": "mb000000000001", "kind": "heading", "settings": "{}"}}}},
+	} {
+		if d := h.validate(bad, true); !d.HasError() {
+			t.Fatal("accepted noncanonical configuration")
+		}
+		if _, d := h.create(bad); !d.HasError() {
+			t.Fatal("created noncanonical configuration")
+		}
+	}
+	for _, atPlan := range []bool{true, false} {
+		f.failNext(http.MethodGet, "/message-profiles", http.StatusForbidden, "forbidden", "")
+		if atPlan {
+			req := profilePlanRequest(t, h, "muster_message_profile", h.nullState(), cfg)
+			plan, err := profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkProfileDiagnostics(t, plan.Diagnostics, "403")
+		} else {
+			_, d := h.create(cfg)
+			hasError(t, d, "403")
+		}
+		mu.Lock()
+		wrote := stored != nil
+		mu.Unlock()
+		if wrote {
+			t.Fatal("profile created without catalogue access")
+		}
+	}
 	s, d := h.create(cfg)
 	mustOK(t, d)
 	read, d := h.read(s)
@@ -162,6 +197,66 @@ func TestAccMessageProfileLifecycle(t *testing.T) {
 			{Config: reordered, Check: verify("MB000000000003", "MB000000000002")},
 			{Config: removed, Check: verify("MB000000000003")},
 			{Config: removed, ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
+		},
+	})
+}
+
+func TestAccMessageProfileCanonical(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	config := func(heading string, show bool, resetBlock, resetThread string) string {
+		return acctest.ProviderConfig + fmt.Sprintf(`
+resource "muster_message_profile" "this" {
+  name = %q
+  document = {
+    blocks = [{id = %q, kind = "heading", settings = jsonencode({show_number = true})}]
+    profile_channels = {
+      telegram = {
+        changes = [{id = %q, settings = jsonencode({show_number = %t}), reset = [%q]}]
+        thread = jsonencode({limit = 3})
+        reset_thread = [%q]
+      }
+    }
+  }
+}
+`, name, heading, heading, show, resetBlock, resetThread)
+	}
+	const heading = "MB000000000001"
+	initial := config(heading, false, "show_title", "format")
+	changed := config(heading, true, "show_title", "format")
+	lower := config(strings.ToLower(heading), false, "show_title", "format")
+	thread := config(heading, false, "show_title", "limit")
+	block := config(heading, false, "show_number", "format")
+	idError := spaced("noncanonical public ID")
+	conflict := spaced("cannot set and reset")
+	empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+	var id, tag string
+	snapshot := func() string {
+		read, err := c.GetMessageProfileWithResponse(cleanupContext(), id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkResponse(t, read.HTTPResponse, read.Body)
+		return *read.JSON200.Etag
+	}
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: lower, ExpectError: idError},
+			{Config: thread, ExpectError: conflict},
+			{Config: block, ExpectError: conflict},
+			{Config: initial, Check: helperresource.ComposeTestCheckFunc(captureID(messageProfileResource, &id),
+				func(*terraform.State) error { tag = snapshot(); return nil })},
+			{Config: initial, ConfigPlanChecks: empty},
+			{Config: lower, ExpectError: idError},
+			{Config: thread, ExpectError: conflict},
+			{Config: block, ExpectError: conflict},
+			{PreConfig: func() {
+				if snapshot() != tag {
+					t.Fatal("rejected plan changed the profile")
+				}
+			}, Config: changed},
+			{Config: changed, ConfigPlanChecks: empty},
 		},
 	})
 }

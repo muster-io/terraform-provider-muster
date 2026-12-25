@@ -76,7 +76,7 @@ resource "muster_route" "payments" {
 - `etag` (String) The object's ETag from Muster's last answer, sent as `If-Match` with every update and delete.
 - `id` (String) The Route's `public_id`.
 - `managed_by` (String) The management mark read from Muster. The next apply sets it to terraform, including after import.
-- `profile_change_id` (String) Fingerprint of the last Message profile change reviewed through this resource. A different impact invalidates the plan.
+- `profile_change_id` (String) Fingerprint of the last Message profile review or the original version on direct adoption. A different impact invalidates the plan.
 
 <a id="nestedatt--matchers"></a>
 ### Nested Schema for `matchers`
@@ -137,7 +137,7 @@ Optional:
 
 Required:
 
-- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `id` (String) A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters).
 - `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
 - `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
 
@@ -172,7 +172,7 @@ Optional:
 
 Required:
 
-- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `id` (String) A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters).
 - `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
 - `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
 

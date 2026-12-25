@@ -104,8 +104,61 @@ func checkRouteLayer(layer gen.ProfileOverride, at path.Path, channel bool, diag
 
 // Legacy label ownership exposes one setting twice. Keep that projection
 // in message_labels and leave all other block settings and moves intact.
-func projectsLabels(edit gen.MessageBlockChange, labels []string) bool {
-	if edit.Settings == nil {
+// Alerts also accepts an ordered labels list. Resolve the unique Labels
+// occurrence for the layer before comparing any settings.
+func labelBlockID(doc gen.MessageProfileDocument, p gen.RouteMessageProfile, channel string) string {
+	var ids []string
+	collect := func(blocks []gen.MessageBlock) {
+		for _, b := range blocks {
+			if b.Kind == "labels" {
+				ids = append(ids, b.Id)
+			}
+		}
+	}
+	collect(doc.Blocks)
+	if p.RouteOverride != nil && p.RouteOverride.Blocks != nil {
+		collect(*p.RouteOverride.Blocks)
+	}
+	if channel != "" {
+		for _, channels := range []*gen.ProfileChannels{doc.ProfileChannels, p.RouteChannels} {
+			if channels != nil {
+				if blocks := (*channels)[channel].Blocks; blocks != nil {
+					collect(*blocks)
+				}
+			}
+		}
+	}
+	if len(ids) != 1 {
+		return ""
+	}
+	return ids[0]
+}
+
+// An inheriting Route has no explicit profile ID. Read its current default
+// and document on each refresh, including after a parent's document edit.
+func routeDocument(ctx context.Context, c *client.Client, p gen.RouteMessageProfile, diags *diag.Diagnostics) gen.MessageProfileDocument {
+	id := nullableStringOf(p.ProfileId).ValueString()
+	if id == "" {
+		catalogue := profileCatalogue(ctx, c, diags)
+		if catalogue == nil {
+			return gen.MessageProfileDocument{}
+		}
+		id = catalogue.DefaultMessageProfileId
+	}
+	reply, err := c.GetMessageProfileWithResponse(ctx, id)
+	var profile *gen.MessageProfile
+	if err == nil {
+		profile, _, err = answerOf(reply.HTTPResponse, reply.Body, reply.JSON200, messageProfileETag)
+	}
+	if err != nil {
+		diags.Append(Object{Kind: "Message profile", Name: id}.ErrorDiagnostics(ctx, "read", err)...)
+		return gen.MessageProfileDocument{}
+	}
+	return profile.Document
+}
+
+func projectsLabels(edit gen.MessageBlockChange, id string, labels []string) bool {
+	if id == "" || edit.Id != id || edit.Settings == nil {
 		return false
 	}
 	values, ok := (*edit.Settings)["labels"].([]any)
@@ -120,13 +173,13 @@ func projectsLabels(edit gen.MessageBlockChange, labels []string) bool {
 	return true
 }
 
-func separateLabels(layer *gen.ProfileOverride, labels []string, requested *gen.ProfileOverride) {
+func separateLabels(layer *gen.ProfileOverride, id string, labels []string, requested *gen.ProfileOverride) {
 	if layer == nil || layer.Changes == nil {
 		return
 	}
 	var edits []gen.MessageBlockChange
 	for _, edit := range *layer.Changes {
-		if projectsLabels(edit, labels) && !declaresLabels(requested, edit.Id) {
+		if projectsLabels(edit, id, labels) && !declaresLabels(requested, edit.Id) {
 			settings := maps.Clone(*edit.Settings)
 			delete(settings, "labels")
 			if len(settings) == 0 && edit.Before == nil && edit.After == nil {
@@ -165,10 +218,15 @@ func channelLayer(p gen.RouteMessageProfile, name string) *gen.ProfileOverride {
 	return &layer
 }
 
-func routeAssignmentState(ctx context.Context, route *gen.Route, prior types.Object, diags *diag.Diagnostics) types.Object {
+func routeAssignmentState(ctx context.Context, c *client.Client, route *gen.Route, prior types.Object, diags *diag.Diagnostics) types.Object {
 	if !route.OwnMessageLabels || route.MessageProfile == nil {
 		return assignmentState(ctx, route.MessageProfile, prior, diags)
 	}
+	doc := routeDocument(ctx, c, *route.MessageProfile, diags)
+	return projectedAssignment(ctx, doc, route, prior, diags)
+}
+
+func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, route *gen.Route, prior types.Object, diags *diag.Diagnostics) types.Object {
 	var requested gen.RouteMessageProfile
 	if known(prior) {
 		for name, value := range prior.Attributes() {
@@ -186,13 +244,13 @@ func routeAssignmentState(ctx context.Context, route *gen.Route, prior types.Obj
 	p := *route.MessageProfile
 	if p.RouteOverride != nil {
 		layer := *p.RouteOverride
-		separateLabels(&layer, route.MessageLabels, requested.RouteOverride)
+		separateLabels(&layer, labelBlockID(doc, p, ""), route.MessageLabels, requested.RouteOverride)
 		p.RouteOverride = &layer
 	}
 	if p.RouteChannels != nil {
 		channels := gen.ProfileChannels{}
 		for name, layer := range *p.RouteChannels {
-			separateLabels(&layer, route.MessageLabels, channelLayer(requested, name))
+			separateLabels(&layer, labelBlockID(doc, p, name), route.MessageLabels, channelLayer(requested, name))
 			if layer != (gen.ProfileOverride{}) {
 				channels[name] = layer
 			}
@@ -204,7 +262,7 @@ func routeAssignmentState(ctx context.Context, route *gen.Route, prior types.Obj
 
 // Replacing a layer must retain any existing legacy label pin. The server
 // binds a changed list to its block, but an unchanged list is a no-op.
-func retainLabels(dst, source *gen.ProfileOverride, labels []string) {
+func retainLabels(dst, source *gen.ProfileOverride, id string, labels []string) {
 	if dst == nil || source == nil || source.Changes == nil {
 		return
 	}
@@ -213,7 +271,7 @@ func retainLabels(dst, source *gen.ProfileOverride, labels []string) {
 		edits = *dst.Changes
 	}
 	for _, old := range *source.Changes {
-		if !projectsLabels(old, labels) || declaresLabels(dst, old.Id) {
+		if !projectsLabels(old, id, labels) || declaresLabels(dst, old.Id) {
 			continue
 		}
 		i := slices.IndexFunc(edits, func(e gen.MessageBlockChange) bool { return e.Id == old.Id })
@@ -248,11 +306,38 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 	if !current.OwnMessageLabels || current.MessageProfile == nil {
 		return
 	}
-	retainLabels(p.RouteOverride, current.MessageProfile.RouteOverride, current.MessageLabels)
+	before := *current.MessageProfile
+	doc := routeDocument(ctx, c, before, diags)
+	if diags.HasError() {
+		return
+	}
+	retainLegacyProjection(doc, current, p)
+}
+
+func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, p *gen.RouteMessageProfile) {
+	before := *current.MessageProfile
+	after := before
+	if p.RouteOverride != nil {
+		after.RouteOverride = p.RouteOverride
+	}
 	if p.RouteChannels != nil {
-		for name, layer := range *p.RouteChannels {
-			retainLabels(&layer, channelLayer(*current.MessageProfile, name), current.MessageLabels)
-			(*p.RouteChannels)[name] = layer
+		after.RouteChannels = p.RouteChannels
+	}
+	// Removing a local block must not resurrect a change on its deleted ID.
+	retain := func(dst, source *gen.ProfileOverride, channel string) {
+		id := labelBlockID(doc, before, channel)
+		if id != "" && id == labelBlockID(doc, after, channel) {
+			retainLabels(dst, source, id, current.MessageLabels)
+		}
+	}
+	retain(p.RouteOverride, before.RouteOverride, "")
+	if p.RouteChannels != nil && before.RouteChannels != nil {
+		for name, source := range *before.RouteChannels {
+			layer := (*p.RouteChannels)[name]
+			retain(&layer, &source, name)
+			if layer != (gen.ProfileOverride{}) {
+				(*p.RouteChannels)[name] = layer
+			}
 		}
 	}
 }
@@ -360,12 +445,12 @@ func planAssignment(ctx context.Context, c *client.Client, o Object, prior, plan
 		if impact == nil {
 			return
 		}
-		planRouteImpact(ctx, prior.ID.ValueString(), *impact, cfg, req, resp)
+		planRouteImpact(ctx, c, prior.ID.ValueString(), *impact, cfg, req, resp)
 	}
 	planETag(ctx, req, resp)
 }
 
-func planRouteImpact(ctx context.Context, id string, impact gen.ProfileImpact, cfg types.Object,
+func planRouteImpact(ctx context.Context, c *client.Client, id string, impact gen.ProfileImpact, cfg types.Object,
 	req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	for _, route := range impact.Routes {
 		if route.Id != id || route.After == nil {
@@ -377,7 +462,10 @@ func planRouteImpact(ctx context.Context, id string, impact gen.ProfileImpact, c
 		if a.MessageLabels != nil {
 			view.OwnMessageLabels, view.MessageLabels = true, *a.MessageLabels
 		}
-		after := routeAssignmentState(ctx, &view, cfg, &resp.Diagnostics)
+		after := routeAssignmentState(ctx, c, &view, cfg, &resp.Diagnostics)
+		if resp.Diagnostics.HasError() {
+			return
+		}
 		for name, v := range cfg.Attributes() {
 			if !v.IsNull() && !v.Equal(after.Attributes()[name]) {
 				resp.Diagnostics.AddAttributeError(path.Root("message_profile").AtName(name), "Plan one Message profile operation at a time",
@@ -438,32 +526,16 @@ func (r *defaultRouteResource) planAdoption(ctx context.Context, cfg tfsdk.Confi
 		diags.Append(s.Object.ErrorDiagnostics(ctx, "read", err)...)
 		return
 	}
-	prior := routeSettingsOf(ctx, read, tag, routeSettings{}, diags)
+	prior := routeSettingsOf(ctx, r.client, read, tag, routeSettings{}, diags)
 	diags.Append(resp.Plan.SetAttribute(ctx, path.Root("id"), prior.ID)...)
 	owner := config.OwningTeamID
 	if owner.IsNull() {
 		owner = prior.OwningTeamID
 	}
 	op := routeOperation(prior, owner, assignmentInput(config.MessageProfile, diags), diags)
-	if diags.HasError() || op.Action == "" {
-		planAdoption(ctx, tag, nil, resp)
-		return
-	}
-	if config.MessageProfile.IsNull() && !profilesReady(ctx, r.client, diags) {
-		return
-	}
-	impact := analyzeProfileChange(ctx, r.client, s.Object, tag, op, diags)
-	if impact == nil {
+	if op.Action != "" {
 		importBeforeChange(s.Object, "muster_default_route", diags)
 		return
 	}
-	for _, e := range impact.Routes {
-		b := e.Before
-		if e.Effect == gen.ImpactedRouteEffectReplace && (op.Action == gen.ChangeRouteOwner || b.RouteOverride != nil || b.RouteChannels != nil ||
-			b.MessageLabels != nil || b.MessageLayout != nil || b.Legacy != nil || b.LegacyPositions != nil) {
-			importBeforeChange(s.Object, "muster_default_route", diags)
-			return
-		}
-	}
-	planAdoption(ctx, tag, impact, resp)
+	planAdoption(ctx, tag, resp)
 }

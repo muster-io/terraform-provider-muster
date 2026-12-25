@@ -592,7 +592,7 @@ func (m routePolicyModel) applyTo(ctx context.Context, p *gen.RoutePolicy, diags
 
 // routeSettingsOf is the state of the Route r as read, with its etag: the labels in the message only when they are
 // the Route's own, since the computed ones follow the Organization's settings.
-func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, prior routeSettings, diags *diag.Diagnostics) routeSettings {
+func routeSettingsOf(ctx context.Context, c *client.Client, r *gen.Route, etag string, prior routeSettings, diags *diag.Diagnostics) routeSettings {
 	if etag == "" && r.Etag != nil {
 		etag = *r.Etag
 	}
@@ -611,7 +611,7 @@ func routeSettingsOf(ctx context.Context, r *gen.Route, etag string, prior route
 			SeverityCondition: types.StringValue(conditionOf(e.SeverityCondition))})
 	}
 	s := routeSettings{ManagedBy: nullableStringOf(r.ManagedBy), Review: prior.Review,
-		MessageProfile: routeAssignmentState(ctx, r, prior.MessageProfile, diags),
+		MessageProfile: routeAssignmentState(ctx, c, r, prior.MessageProfile, diags),
 		ID:             types.StringValue(r.Id), ETag: types.StringValue(etag),
 		Description: types.StringValue(description), MinimumSeverity: types.StringValue(string(r.MinimumSeverity)),
 		GroupKey:           listOf(ctx, nil, r.GroupKey, diags),

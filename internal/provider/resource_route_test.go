@@ -1075,6 +1075,9 @@ func TestAccMessageProfileLegacyLabels(t *testing.T) {
 			if address == defaultRouteResource {
 				before := keepDefaultRoute(t, c)
 				id = before["id"].(string)
+				changeRoute(t, c, id, func(in map[string]any) {
+					in["message_profile"] = map[string]any{"profile_id": compact}
+				})
 				t.Cleanup(func() {
 					changeRoute(t, c, id, func(in map[string]any) {
 						in["own_message_labels"] = false
@@ -1191,6 +1194,9 @@ func TestAccMessageProfileRouteLayers(t *testing.T) {
 			if address == defaultRouteResource {
 				before := keepDefaultRoute(t, c)
 				id = before["id"].(string)
+				changeRoute(t, c, id, func(in map[string]any) {
+					in["message_profile"] = map[string]any{"profile_id": compact}
+				})
 				t.Cleanup(func() {
 					changeRoute(t, c, id, func(in map[string]any) {
 						in["own_message_labels"] = false
@@ -1270,6 +1276,96 @@ func TestAccMessageProfileRouteLayers(t *testing.T) {
 					{Config: reset, ConfigPlanChecks: empty},
 					{Config: config("  message_profile = { route_channels = { telegram = {} } }"), ExpectError: spaced("Empty Route channel")},
 					{Config: reset, ConfigPlanChecks: empty},
+				},
+			})
+		})
+	}
+}
+
+// The legacy list belongs to Labels. An identical list on Alerts must
+// remain independently visible and removable, even after a parent edit.
+func TestAccMessageProfileSeparateLabels(t *testing.T) {
+	for _, address := range []string{routeResource, defaultRouteResource} {
+		t.Run(address, func(t *testing.T) {
+			c := accTest(t)
+			slug := "tf-acc-" + randomString(8)
+			var id, profileID string
+			var selectProfile func()
+			route := func(body string) string { return routeHCL(slug, slug, body) }
+			if address == defaultRouteResource {
+				before := keepDefaultRoute(t, c)
+				id = before["id"].(string)
+				route = defaultRouteHCL
+				selectProfile = func() {
+					changeRoute(t, c, id, func(in map[string]any) { in["message_profile"] = map[string]any{"profile_id": profileID} })
+				}
+				t.Cleanup(func() {
+					changeRoute(t, c, id, func(in map[string]any) { in["message_profile"] = before["message_profile"] })
+				})
+			} else {
+				deleteRouteLater(t, c, &id)
+			}
+			parent := func(label string) string {
+				return operationsProfileConfig(slug, fmt.Sprintf(`
+      { id = "MB000000000002", kind = "labels", settings = jsonencode({source = "group"}) },
+      { id = "MB000000000003", kind = "alerts", settings = jsonencode({labels = [%q]}) },
+`, label))
+			}
+			layer := func(body string) string {
+				return route(fmt.Sprintf(`
+  own_message_labels = true
+  message_labels = ["service"]
+  message_profile = {
+    profile_id = muster_message_profile.this.id
+    route_override = {%s}
+  }
+`, body))
+			}
+			check := func(wantParent string, wantAlerts bool) helperresource.TestCheckFunc {
+				return checkRoute(t, c, &id, func(r map[string]any) error {
+					p := r["message_profile"].(map[string]any)
+					local := p["route_override"].(map[string]any)
+					changes := map[string]any{}
+					for _, entry := range local["changes"].([]any) {
+						edit := entry.(map[string]any)
+						changes[edit["id"].(string)] = edit["settings"]
+					}
+					settings := map[string]any{"labels": []string{"service"}}
+					want := map[string]any{"MB000000000002": settings}
+					if wantAlerts {
+						want["MB000000000003"] = settings
+					}
+					if p["profile_id"] != profileID || r["own_message_labels"] != true || jsonValue(r["message_labels"]) != `["service"]` || jsonValue(changes) != jsonValue(want) {
+						return fmt.Errorf("unexpected stored label selections on %s: %v", id, changes)
+					}
+					doc, err := c.GetMessageProfileWithResponse(cleanupContext(), profileID)
+					if err != nil {
+						return err
+					}
+					checkResponse(t, doc.HTTPResponse, doc.Body)
+					if jsonValue(doc.JSON200.Document.Blocks[2].Settings["labels"]) != jsonValue([]string{wantParent}) {
+						return fmt.Errorf("wrong Alerts labels on parent")
+					}
+					return nil
+				})
+			}
+			initial := parent("namespace")
+			both := initial + layer(`changes = [{id = "MB000000000003", settings = jsonencode({labels = ["service"]})}]`)
+			reset := initial + layer("")
+			changed := parent("cluster") + layer("")
+			empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+			helperresource.Test(t, helperresource.TestCase{
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				Steps: []helperresource.TestStep{
+					{Config: initial, Check: captureID(messageProfileResource, &profileID)},
+					{PreConfig: selectProfile, Config: both, Check: helperresource.ComposeTestCheckFunc(captureID(address, &id), check("namespace", true),
+						helperresource.TestCheckResourceAttr(address, "message_profile.route_override.changes.0.id", "MB000000000003"))},
+					{Config: both, ConfigPlanChecks: empty},
+					{Config: reset, Check: check("namespace", false)},
+					{Config: reset, ConfigPlanChecks: empty},
+					{Config: changed, Check: check("cluster", false)},
+					{Config: changed, ConfigPlanChecks: empty},
+					{Config: parent("cluster") + route("  message_profile = { inherit = true }")},
 				},
 			})
 		})

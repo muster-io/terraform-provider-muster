@@ -147,20 +147,41 @@ func TestMessageProfileLegacyProjection(t *testing.T) {
 		"own_message_labels":true,"message_labels":["service"],
 		"message_profile":{"profile_id":"MP1","route_override":{
 			"changes":[{"id":"MB1","settings":{"labels":["service"],"enabled":false}}],
-			"thread":{"limit":2}},"route_channels":{"telegram":{"changes":[{"id":"MB2","settings":{"labels":["service"]}}]}}}
+			"thread":{"limit":2}},"route_channels":{"telegram":{"changes":[{"id":"MB1","settings":{"labels":["service"]}},{"id":"MB2","settings":{"labels":["service"]}}]}}}
 	}`), &route); err != nil {
 		t.Fatal(err)
 	}
-	state := routeAssignmentState(ctx, &route, types.Object{}, &d)
-	want := assignmentConfig(t, `{"profile_id":"MP1","inherit":false,"route_override":{"changes":[{"id":"MB1","settings":"{\"enabled\":false}"}],"thread":"{\"limit\":2}"},"route_channels":{}}`)
+	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "labels"}, {Id: "MB2", Kind: "alerts"}}}
+	state := projectedAssignment(ctx, doc, &route, types.Object{}, &d)
+	want := assignmentConfig(t, `{"profile_id":"MP1","inherit":false,"route_override":{"changes":[{"id":"MB1","settings":"{\"enabled\":false}"}],"thread":"{\"limit\":2}"},"route_channels":{"telegram":{"changes":[{"id":"MB2","settings":"{\"labels\":[\"service\"]}"}]}}}`)
 	if d.HasError() || !state.Equal(want) {
 		t.Fatalf("projected assignment %v: %v", state, d)
 	}
 	submit := assignmentInput(state, &d)
-	retainLabels(submit.RouteOverride, route.MessageProfile.RouteOverride, route.MessageLabels)
+	submit.RouteChannels = &gen.ProfileChannels{}
+	retainLegacyProjection(doc, &route, submit)
+	channel, _ := json.Marshal(submit.RouteChannels)
+	if string(channel) != `{"telegram":{"changes":[{"id":"MB1","settings":{"labels":["service"]}}]}}` {
+		t.Fatalf("reset retained Alerts or lost the channel Labels pin: %s", channel)
+	}
 	got, _ := json.Marshal(submit.RouteOverride)
 	expected, _ := json.Marshal(route.MessageProfile.RouteOverride)
 	if d.HasError() || string(got) != string(expected) {
 		t.Fatalf("lost legacy labels during layer replacement: %s", got)
+	}
+}
+
+func TestMessageProfileLocalLabelIdentity(t *testing.T) {
+	label := func(id string) gen.ProfileOverride {
+		return gen.ProfileOverride{Blocks: &[]gen.MessageBlock{{Id: id, Kind: "labels"}}}
+	}
+	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "alerts"}}, ProfileChannels: &gen.ProfileChannels{"telegram": label("MB2")}}
+	p := gen.RouteMessageProfile{RouteChannels: &gen.ProfileChannels{"slack": label("MB3")}}
+	if labelBlockID(doc, p, "") != "" || labelBlockID(doc, p, "telegram") != "MB2" || labelBlockID(doc, p, "slack") != "MB3" {
+		t.Fatal("wrong channel occurrence")
+	}
+	p.RouteOverride = new(label("MB4"))
+	if labelBlockID(doc, p, "") != "MB4" || labelBlockID(doc, p, "bridge") != "MB4" || labelBlockID(doc, p, "slack") != "" {
+		t.Fatal("missing or ambiguous local occurrence")
 	}
 }

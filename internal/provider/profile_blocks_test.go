@@ -74,6 +74,17 @@ func TestMessageProfileLayers(t *testing.T) {
 	}
 }
 
+func TestProfileCanonicalIDs(t *testing.T) {
+	for field, value := range map[string]string{
+		"id": "mb000000000001", "before": "MB00000000000I", "after": "MB00000000000O",
+		"order": "MB00000000000L", "profile_id": "mp000000000001", "settings": `{"rules":["kr000000000001"]}`,
+	} {
+		if _, err := profileInput(types.StringValue(value), field); err == nil {
+			t.Errorf("accepted %s for %s", value, field)
+		}
+	}
+}
+
 func TestProfileSettingsOnlyObjects(t *testing.T) {
 	for _, v := range []types.String{types.StringValue("["), types.StringValue("[]"), types.StringValue("null"), types.StringUnknown()} {
 		if _, err := profileInput(v, "settings"); err == nil {

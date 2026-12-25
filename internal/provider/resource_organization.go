@@ -169,7 +169,7 @@ var organizationSchema = schema.Schema{
 		"`updateOrganization`). They exist once: creating the resource adopts them and writes the attributes of the " +
 		"configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; " +
 		"destroying the resource changes none of them and only clears their `managed_by` mark. Any import id " +
-		"imports them.",
+		"imports them. Import before changing the default Message profile.",
 	Attributes: map[string]schema.Attribute{
 		"etag":                       ETagAttribute(),
 		"managed_by":                 managedAttribute(),
@@ -666,6 +666,10 @@ func messageStatusStylesAttribute() schema.SingleNestedAttribute {
 }
 
 func (r *organizationResource) presentationReady(ctx context.Context, cfg organizationModel, diags *diag.Diagnostics) bool {
+	if known(cfg.DefaultProfile) && !canonicalProfileID(cfg.DefaultProfile.ValueString()) {
+		diags.AddAttributeError(path.Root("default_message_profile_id"), "Noncanonical Message profile ID", profileIDHint)
+		return false
+	}
 	if !cfg.ResetRoutes.IsNull() && cfg.DefaultProfile.IsNull() {
 		diags.AddAttributeError(path.Root("reset_route_ids"), "Missing replacement default", "Set default_message_profile_id when choosing Routes to reset.")
 		return false
@@ -722,20 +726,9 @@ func (r *organizationResource) planAdoption(ctx context.Context, cfg organizatio
 		return
 	}
 	op := cfg.defaultOperation(ctx, stringOf(read.DefaultMessageProfileId), diags)
-	if diags.HasError() || op.Action == "" {
-		planAdoption(ctx, tag, nil, resp)
-		return
-	}
-	impact := analyzeProfileChange(ctx, r.client, s.Object, tag, op, diags)
-	if impact == nil {
+	if op.Action != "" {
 		importBeforeChange(s.Object, "muster_organization", diags)
 		return
 	}
-	for _, e := range impact.Routes {
-		if e.Effect != gen.ImpactedRouteEffectFollow && e.Effect != gen.ImpactedRouteEffectUnchanged {
-			importBeforeChange(s.Object, "muster_organization", diags)
-			return
-		}
-	}
-	planAdoption(ctx, tag, impact, resp)
+	planAdoption(ctx, tag, resp)
 }

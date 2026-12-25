@@ -3,12 +3,12 @@
 page_title: "muster_default_route Resource - Muster"
 subcategory: ""
 description: |-
-  The Default route (getRoute, updateRoute): the Route whose is_default is true, last in the evaluation order, which takes every Alert that no other Route takes and has no Matchers. It exists once: creating the resource adopts it and writes the attributes of the configuration onto it, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of its settings and only clears its managed_by mark. It has the attributes of muster_route but name, matchers and profile. Its position, the Destinations and chains as read, the Storm, the counts and the template error are not attributes. Any import id imports it.
+  The Default route (getRoute, updateRoute): the Route whose is_default is true, last in the evaluation order, which takes every Alert that no other Route takes and has no Matchers. It exists once: creating the resource adopts it and writes the attributes of the configuration onto it, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of its settings and only clears its managed_by mark. It has the attributes of muster_route but name, matchers and profile. Its position, the Destinations and chains as read, the Storm, the counts and the template error are not attributes. Any import id imports it. Import before changing the Message profile assignment, even when returning to inheritance without local differences.
 ---
 
 # muster_default_route (Resource)
 
-The Default route (`getRoute`, `updateRoute`): the Route whose `is_default` is true, last in the evaluation order, which takes every Alert that no other Route takes and has no Matchers. It exists once: creating the resource adopts it and writes the attributes of the configuration onto it, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of its settings and only clears its `managed_by` mark. It has the attributes of `muster_route` but `name`, `matchers` and `profile`. Its position, the Destinations and chains as read, the Storm, the counts and the template error are not attributes. Any import id imports it.
+The Default route (`getRoute`, `updateRoute`): the Route whose `is_default` is true, last in the evaluation order, which takes every Alert that no other Route takes and has no Matchers. It exists once: creating the resource adopts it and writes the attributes of the configuration onto it, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of its settings and only clears its `managed_by` mark. It has the attributes of `muster_route` but `name`, `matchers` and `profile`. Its position, the Destinations and chains as read, the Storm, the counts and the template error are not attributes. Any import id imports it. Import before changing the Message profile assignment, even when returning to inheritance without local differences.
 
 ## Example Usage
 
@@ -50,7 +50,7 @@ resource "muster_default_route" "this" {
 - `etag` (String) The object's ETag from Muster's last answer, sent as `If-Match` with every update and delete.
 - `id` (String) The Route's `public_id`.
 - `managed_by` (String) The management mark read from Muster. The next apply sets it to terraform, including after import.
-- `profile_change_id` (String) Fingerprint of the last Message profile change reviewed through this resource. A different impact invalidates the plan.
+- `profile_change_id` (String) Fingerprint of the last Message profile review or the original version on direct adoption. A different impact invalidates the plan.
 
 <a id="nestedatt--chain_entries"></a>
 ### Nested Schema for `chain_entries`
@@ -101,7 +101,7 @@ Optional:
 
 Required:
 
-- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `id` (String) A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters).
 - `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
 - `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
 
@@ -136,7 +136,7 @@ Optional:
 
 Required:
 
-- `id` (String) A distinct Message block public ID (MB and twelve Crockford base32 characters).
+- `id` (String) A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters).
 - `kind` (String) The kind of this occurrence, such as heading, labels or alerts.
 - `settings` (String) Settings for this kind as a JSON object. Use jsonencode, including for an empty object.
 

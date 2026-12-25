@@ -103,7 +103,7 @@ func TestMessageProfileAdoptDefaultRoute(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkProfileDiagnostics(t, plan.Diagnostics, "terraform import muster_default_route.this")
-	if routes.writeCount() != 0 || calls.preview.Load() != 1 || calls.apply.Load() != 0 {
+	if routes.writeCount() != 0 || calls.preview.Load() != 0 || calls.apply.Load() != 0 {
 		t.Fatal("destructive adoption wrote before import")
 	}
 	state, d := h.create(map[string]any{"description": "adopted"})
@@ -151,7 +151,7 @@ func TestMessageProfileOrganizationAdoption(t *testing.T) {
 		t.Fatal(err)
 	}
 	checkProfileDiagnostics(t, plan.Diagnostics, "one Message profile operation")
-	if calls.preview.Load() != 1 || calls.apply.Load() != 0 {
+	if calls.preview.Load() != 0 || calls.apply.Load() != 0 {
 		t.Fatal("combined proposal reached the server")
 	}
 }
@@ -258,10 +258,28 @@ func TestMessageProfileSafeAdoption(t *testing.T) {
 				if err != nil {
 					t.Fatal(err)
 				}
-				report := checkProfileDiagnostics(t, plan.Diagnostics, "")
-				if calls.preview.Load() != 1 || !strings.Contains(report, impact["action"].(string)) || writes.Load() != 0 {
-					t.Fatal("adoption effects were not reviewed before saving the plan")
+				checkProfileDiagnostics(t, plan.Diagnostics, "terraform import "+name+".this")
+				if name == "muster_default_route" {
+					cfg["message_profile"] = map[string]any{"inherit": true}
+					req = profilePlanRequest(t, h, name, h.nullState(), cfg)
+					plan, err = profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+					if err != nil {
+						t.Fatal(err)
+					}
+					checkProfileDiagnostics(t, plan.Diagnostics, "terraform import "+name+".this")
 				}
+				if calls.preview.Load() != 0 || writes.Load() != 0 {
+					t.Fatal("adoption analyzed or changed an assignment")
+				}
+				for key := range cfg {
+					cfg[key] = obj[key]
+				}
+				req = profilePlanRequest(t, h, name, h.nullState(), cfg)
+				plan, err = profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				checkProfileDiagnostics(t, plan.Diagnostics, "")
 				changed.Store(drift)
 				want := ""
 				if drift {
@@ -269,7 +287,7 @@ func TestMessageProfileSafeAdoption(t *testing.T) {
 				}
 				result := applyProfilePlan(t, f, req, plan, want)
 				value, err := result.NewState.Unmarshal(h.typ)
-				if err != nil || value.IsNull() != drift || writes.Load() != 1 || calls.preview.Load() != 1 || calls.apply.Load() != 0 {
+				if err != nil || value.IsNull() != drift || writes.Load() != 1 || calls.preview.Load() != 0 || calls.apply.Load() != 0 {
 					t.Fatal("incorrect adoption state, repeated analysis or unexpected write")
 				}
 			})

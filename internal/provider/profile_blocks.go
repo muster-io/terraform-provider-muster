@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"reflect"
+	"strings"
 
 	"github.com/hashicorp/terraform-plugin-framework/attr"
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -21,7 +22,7 @@ func blockList(required bool) schema.ListNestedAttribute {
 		Required: required, Optional: !required,
 		MarkdownDescription: "Message blocks in display order. Keep each block's ID when moving it.",
 		NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
-			"id":       schema.StringAttribute{Required: true, MarkdownDescription: "A distinct Message block public ID (MB and twelve Crockford base32 characters)."},
+			"id":       schema.StringAttribute{Required: true, MarkdownDescription: "A distinct canonical Message block public ID (MB and twelve upper-case Crockford base32 characters)."},
 			"kind":     schema.StringAttribute{Required: true, MarkdownDescription: "The kind of this occurrence, such as heading, labels or alerts."},
 			"settings": schema.StringAttribute{Required: true, MarkdownDescription: "Settings for this kind as a JSON object. Use jsonencode, including for an empty object."},
 		}},
@@ -33,12 +34,12 @@ func overrideAttributes(route bool) map[string]schema.Attribute {
 		"blocks":       blockList(false),
 		"order":        schema.ListAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Local order of middle blocks by ID."},
 		"thread":       threadAttribute(),
-		"reset_thread": schema.ListAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Thread settings to reset."},
+		"reset_thread": schema.ListAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Thread settings to reset. Omit these keys from thread."},
 		"changes": schema.ListNestedAttribute{Optional: true, MarkdownDescription: "Sparse edits and moves by Message block ID.",
 			NestedObject: schema.NestedAttributeObject{Attributes: map[string]schema.Attribute{
 				"id":       schema.StringAttribute{Required: true, MarkdownDescription: "The Message block ID."},
 				"settings": schema.StringAttribute{Optional: true, MarkdownDescription: "Settings to pin as a JSON object, including false, empty lists and values equal to the parent."},
-				"reset":    schema.ListAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Names of settings to reset."},
+				"reset":    schema.ListAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Names of settings to reset. Omit these keys from settings."},
 				"after":    schema.StringAttribute{Optional: true, MarkdownDescription: "Move after this Message block ID."},
 				"before":   schema.StringAttribute{Optional: true, MarkdownDescription: "Move before this Message block ID when the predecessor is absent."},
 			}}},
@@ -72,6 +73,14 @@ func documentAttribute() schema.SingleNestedAttribute {
 		}}
 }
 
+// Muster accepts aliases in public IDs but always returns the canonical
+// spelling. Terraform requires a configured value to survive the write.
+func canonicalProfileID(id string) bool {
+	return id != "" && id == strings.ToUpper(id) && !strings.ContainsAny(id, "ILOU")
+}
+
+const profileIDHint = "Use the canonical upper-case ID returned by Muster, without I, L, O or U."
+
 // The typed Terraform objects mirror the API. The only open objects are settings
 // and thread. Keep their contents intact, including booleans and heterogeneous lists.
 func profileInput(v attr.Value, field string) (any, error) {
@@ -83,12 +92,26 @@ func profileInput(v attr.Value, field string) (any, error) {
 	}
 	switch x := v.(type) {
 	case types.String:
+		switch field {
+		case "id", "before", "after", "order", "profile_id":
+			if !canonicalProfileID(x.ValueString()) {
+				return nil, fmt.Errorf("noncanonical public ID. %s", profileIDHint)
+			}
+		}
 		if field != "settings" && field != "thread" {
 			return x.ValueString(), nil
 		}
 		var obj map[string]any
 		if err := json.Unmarshal([]byte(x.ValueString()), &obj); err != nil || obj == nil {
 			return nil, fmt.Errorf("%s must be a JSON object. Use jsonencode({ ... })", field)
+		}
+		if rules, ok := obj["rules"].([]any); ok {
+			for i, value := range rules {
+				id, ok := value.(string)
+				if !ok || !canonicalProfileID(id) {
+					return nil, fmt.Errorf("rules[%d]: noncanonical public ID. %s", i, profileIDHint)
+				}
+			}
 		}
 		return obj, nil
 	case types.Bool:
@@ -126,6 +149,17 @@ func profileFieldsInput(attrs map[string]attr.Value) (map[string]any, error) {
 			return nil, fmt.Errorf("%s: %w", k, err)
 		}
 		obj[k] = v
+	}
+	for _, pair := range [][2]string{{"settings", "reset"}, {"thread", "reset_thread"}} {
+		settings, _ := obj[pair[0]].(map[string]any)
+		reset, _ := obj[pair[1]].([]any)
+		for _, key := range reset {
+			if name, ok := key.(string); ok {
+				if _, set := settings[name]; set {
+					return nil, fmt.Errorf("cannot set and reset %q together. Remove it from %s or from %s", name, pair[0], pair[1])
+				}
+			}
+		}
 	}
 	return obj, nil
 }
