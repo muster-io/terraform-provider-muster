@@ -296,7 +296,13 @@ func (r *organizationResource) ModifyPlan(ctx context.Context, req resource.Modi
 	planManagement(ctx, req, resp)
 	var cfg, prior organizationModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
-	if resp.Diagnostics.HasError() || !r.presentationReady(ctx, cfg, &resp.Diagnostics) || req.State.Raw.IsNull() {
+	if resp.Diagnostics.HasError() || !r.presentationReady(ctx, cfg, &resp.Diagnostics) {
+		return
+	}
+	if req.State.Raw.IsNull() {
+		if !cfg.DefaultProfile.IsNull() {
+			r.planAdoption(ctx, cfg, resp)
+		}
 		return
 	}
 	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
@@ -367,7 +373,7 @@ func (r *organizationResource) write(ctx context.Context, plan organizationModel
 		return
 	}
 	if c.state == nil && known(cfg.DefaultProfile) {
-		etag = r.adoptionETag(ctx, cfg, diags)
+		etag = adoptionETag(plan.Review, diags)
 		if diags.HasError() {
 			return
 		}
@@ -664,7 +670,27 @@ func (r *organizationResource) presentationReady(ctx context.Context, cfg organi
 		diags.AddAttributeError(path.Root("reset_route_ids"), "Missing replacement default", "Set default_message_profile_id when choosing Routes to reset.")
 		return false
 	}
-	return cfg.DefaultProfile.IsNull() && cfg.MessageStatusStyles.IsNull() && cfg.MessageLabelExclusions.IsNull() || profilesReady(ctx, r.client, diags)
+	if cfg.MessageStatusStyles.IsNull() && cfg.MessageLabelExclusions.IsNull() {
+		return cfg.DefaultProfile.IsNull() || profilesReady(ctx, r.client, diags)
+	}
+	if !profilesReady(ctx, r.client, diags) {
+		return false
+	}
+	// A successful Organization PUT can still hide these fields. Check the
+	// actual read before planning and before sending any such write.
+	s := r.singleton(cfg.Name)
+	current, _, err := s.Get(ctx)
+	if err != nil {
+		diags.Append(s.Object.ErrorDiagnostics(ctx, "read", err)...)
+		return false
+	}
+	if !cfg.MessageStatusStyles.IsNull() && current.MessageStatusStyles == nil ||
+		!cfg.MessageLabelExclusions.IsNull() && current.MessageLabelExclusions == nil {
+		diags.AddError("Cannot read the Organization's presentation",
+			"Grant message-profiles:read to manage status styles or label exclusions, then run a new plan.")
+		return false
+	}
+	return true
 }
 
 func (m organizationModel) defaultOperation(ctx context.Context, prior types.String, diags *diag.Diagnostics) gen.ProfileChange {
@@ -687,26 +713,29 @@ func (m organizationModel) defaultOperation(ctx context.Context, prior types.Str
 	return op
 }
 
-func (r *organizationResource) adoptionETag(ctx context.Context, cfg organizationModel, diags *diag.Diagnostics) string {
+func (r *organizationResource) planAdoption(ctx context.Context, cfg organizationModel, resp *resource.ModifyPlanResponse) {
+	diags := &resp.Diagnostics
 	s := r.singleton(cfg.Name)
 	read, tag, err := s.Get(ctx)
 	if err != nil {
 		diags.Append(s.Object.ErrorDiagnostics(ctx, "read", err)...)
-		return ""
+		return
 	}
 	op := cfg.defaultOperation(ctx, stringOf(read.DefaultMessageProfileId), diags)
 	if diags.HasError() || op.Action == "" {
-		return tag
+		planAdoption(ctx, tag, nil, resp)
+		return
 	}
 	impact := analyzeProfileChange(ctx, r.client, s.Object, tag, op, diags)
 	if impact == nil {
-		return ""
+		importBeforeChange(s.Object, "muster_organization", diags)
+		return
 	}
 	for _, e := range impact.Routes {
 		if e.Effect != gen.ImpactedRouteEffectFollow && e.Effect != gen.ImpactedRouteEffectUnchanged {
 			importBeforeChange(s.Object, "muster_organization", diags)
-			return ""
+			return
 		}
 	}
-	return tag
+	planAdoption(ctx, tag, impact, resp)
 }

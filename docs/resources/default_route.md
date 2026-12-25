@@ -94,7 +94,6 @@ Optional:
 - `blocks` (Attributes List) Message blocks in display order. Keep each block's ID when moving it. (see [below for nested schema](#nestedatt--message_profile--route_channels--blocks))
 - `changes` (Attributes List) Sparse edits and moves by Message block ID. (see [below for nested schema](#nestedatt--message_profile--route_channels--changes))
 - `order` (List of String) Local order of middle blocks by ID.
-- `reset_thread` (List of String) Thread settings to reset.
 - `thread` (String) Thread overrides of the Alert style as a JSON object, for example jsonencode({ limit = 3 }).
 
 <a id="nestedatt--message_profile--route_channels--blocks"></a>
@@ -118,7 +117,6 @@ Optional:
 
 - `after` (String) Move after this Message block ID.
 - `before` (String) Move before this Message block ID when the predecessor is absent.
-- `reset` (List of String) Names of settings to reset.
 - `settings` (String) Settings to pin as a JSON object, including false, empty lists and values equal to the parent.
 
 
@@ -131,7 +129,6 @@ Optional:
 - `blocks` (Attributes List) Message blocks in display order. Keep each block's ID when moving it. (see [below for nested schema](#nestedatt--message_profile--route_override--blocks))
 - `changes` (Attributes List) Sparse edits and moves by Message block ID. (see [below for nested schema](#nestedatt--message_profile--route_override--changes))
 - `order` (List of String) Local order of middle blocks by ID.
-- `reset_thread` (List of String) Thread settings to reset.
 - `thread` (String) Thread overrides of the Alert style as a JSON object, for example jsonencode({ limit = 3 }).
 
 <a id="nestedatt--message_profile--route_override--blocks"></a>
@@ -155,7 +152,6 @@ Optional:
 
 - `after` (String) Move after this Message block ID.
 - `before` (String) Move before this Message block ID when the predecessor is absent.
-- `reset` (List of String) Names of settings to reset.
 - `settings` (String) Settings to pin as a JSON object, including false, empty lists and values equal to the parent.
 
 

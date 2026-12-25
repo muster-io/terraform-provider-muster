@@ -27,8 +27,9 @@ terraform plan
 
 Import only reads the server. With both resource bodies empty the first apply sets `managed_by` to `terraform`
 where necessary. The next plan should be empty. Creating either resource directly also keeps omitted settings.
-When a first adoption would lose settings or pin dependent Routes, import first and make a new plan. The initial
-create cannot carry a private confirmation into apply.
+A direct adoption with an explicit choice reviews the effects during planning and uses the original ETag.
+When a first adoption would lose settings or pin dependent Routes, the plan stops. Import first and make a
+new plan. The initial create cannot carry a private confirmation into apply.
 
 Destroying either singleton leaves its settings in Muster and clears the mark. Removing only the state entry
 leaves the mark in place. An edit in the web UI keeps the mark. A refresh accepts an omitted choice and a plan
@@ -56,8 +57,15 @@ resource "muster_default_route" "this" {
 
 Only `inherit = true` explicitly returns to inheritance. Use `profile_id` for an explicit choice. Omitting both
 or setting them to null preserves the choice. Omit `route_override` or `route_channels` to keep that layer.
-Set either to `{}` to clear it. Changing the assignment resets local presentation, including legacy layout and
-label settings. Review the losses before applying, then add local differences in a separate plan.
+Set either to `{}` to clear it. Each explicit Route layer replaces that layer. To reset one Thread or block
+setting, remove just its key from the JSON object. Remove the block change if it has no settings or moves
+left. Remove a channel key to reset that messenger. Empty channel entries and one-time reset commands
+cannot describe stored differences. When `own_message_labels` is true, `message_labels` already represents
+those labels. You can set a Thread override without copying the derived Labels setting into the layer.
+
+Changing the assignment resets local presentation, including legacy layout and label settings. Review the
+losses before applying, then add local differences in a separate plan. Resolve an unknown routing `profile`
+before saving a plan that also changes the Message profile assignment.
 
 ## Confirm one change
 
@@ -75,8 +83,9 @@ contains only the prior state and configuration, the provider checks the analysi
 can invalidate the review even when the Route's ETag stays the same. The CLI stops before writing and
 reports an inconsistent final plan at `.profile_change_id`, the fingerprint of the reviewed change.
 
-When applying the operation, including a destroy, the provider sends the confirmed request once with its
-original ETag. Muster may refuse a stale target (412), changed dependencies (409) or missing access (403).
+Applying the plan, including a destroy, submits one operation with the original confirmation and ETag.
+Only a rate limit (429) allows the client to repeat the identical write after `Retry-After`.
+Muster may refuse a stale target (412), changed dependencies (409) or missing access (403).
 For either a changed fingerprint or a refusal from Muster, discard the saved plan, check access and choices,
 then review a new plan. After success, run another plan to refresh affected resources and align their
 configuration with the approved replacements.

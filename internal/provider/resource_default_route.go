@@ -97,9 +97,12 @@ func (r *defaultRouteResource) ModifyPlan(ctx context.Context, req resource.Modi
 	}
 	var prior, plan routeSettings
 	resp.Diagnostics.Append(resp.Plan.Get(ctx, &plan)...)
-	if !req.State.Raw.IsNull() {
-		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	if req.State.Raw.IsNull() {
+		planManagement(ctx, req, resp)
+		r.planAdoption(ctx, req.Config, resp)
+		return
 	}
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
 	planAssignment(ctx, r.client, r.singleton().Object, prior, plan, req, resp)
 }
 
@@ -110,7 +113,12 @@ func (r *defaultRouteResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
-	etag := r.adoptionETag(ctx, req.Config, &resp.Diagnostics)
+	var cfg routeSettings
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	var etag string
+	if !cfg.MessageProfile.IsNull() || !cfg.OwningTeamID.IsNull() {
+		etag = adoptionETag(plan.Review, &resp.Diagnostics)
+	}
 	if !resp.Diagnostics.HasError() {
 		r.write(ctx, req.Config, plan, etag, &resp.State, &resp.Diagnostics)
 	}
@@ -143,7 +151,7 @@ func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan
 	written, writtenETag, d := r.singleton().Write(ctx, etag, func(body *gen.RouteInput) diag.Diagnostics {
 		var diags diag.Diagnostics
 		plan.applyTo(ctx, body, &diags)
-		writeAssignment(ctx, r.client, cfg, body, &diags)
+		writeAssignment(ctx, r.client, cfg, plan.ID.ValueString(), body, &diags)
 		return diags
 	})
 	diags.Append(d...)

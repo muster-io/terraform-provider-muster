@@ -1099,6 +1099,11 @@ func TestAccMessageProfileLegacyLabels(t *testing.T) {
     }
   }
 `, compact)
+			// Only direct adoption has a prior review that an import cannot reconstruct.
+			var reviewed []string
+			if address == defaultRouteResource {
+				reviewed = []string{"profile_change_id"}
+			}
 			labels := config(presentation + `
   own_message_labels = true
   message_labels = ["namespace"]
@@ -1141,7 +1146,14 @@ func TestAccMessageProfileLegacyLabels(t *testing.T) {
 				Steps: []helperresource.TestStep{
 					{Config: config(presentation), Check: captureID(address, &id)},
 					{Config: labels, Check: check("namespace")},
-					{Config: labels, ResourceName: address, ImportState: true, ImportStateVerify: true},
+					{Config: labels, ResourceName: address, ImportState: true, ImportStateVerify: true,
+						ImportStateVerifyIgnore: reviewed,
+						ImportStateCheck: func(states []*terraform.InstanceState) error {
+							if len(states) != 1 || states[0].Attributes["profile_change_id"] != "" {
+								return fmt.Errorf("import synthesized a Message profile review")
+							}
+							return nil
+						}},
 					{Config: edited, Check: check("service")},
 					{Config: edited, ConfigPlanChecks: empty},
 					{Config: reset, Check: check("")},
@@ -1161,4 +1173,140 @@ func TestAccMessageProfileLegacyLabels(t *testing.T) {
 			})
 		})
 	}
+}
+
+func TestAccMessageProfileRouteLayers(t *testing.T) {
+	for _, address := range []string{routeResource, defaultRouteResource} {
+		t.Run(address, func(t *testing.T) {
+			c := accTest(t)
+			slug := "tf-acc-" + randomString(8)
+			compact := builtinProfileID(t, c, "compact")
+			profile, err := c.GetMessageProfileWithResponse(cleanupContext(), compact)
+			if err != nil {
+				t.Fatal(err)
+			}
+			checkResponse(t, profile.HTTPResponse, profile.Body)
+			heading := profile.JSON200.Document.Blocks[0].Id
+			var id string
+			if address == defaultRouteResource {
+				before := keepDefaultRoute(t, c)
+				id = before["id"].(string)
+				t.Cleanup(func() {
+					changeRoute(t, c, id, func(in map[string]any) {
+						in["own_message_labels"] = false
+						in["message_profile"] = map[string]any{"route_override": map[string]any{}, "route_channels": map[string]any{}}
+					})
+					changeRoute(t, c, id, func(in map[string]any) { in["message_profile"] = before["message_profile"] })
+				})
+			} else {
+				deleteRouteLater(t, c, &id)
+			}
+			config := func(body string) string {
+				if address == defaultRouteResource {
+					return acctest.ProviderConfig + defaultRouteHCL(body)
+				}
+				return acctest.ProviderConfig + routeHCL(slug, slug, body)
+			}
+			withLabels := func(label string, limit int) string {
+				return config(fmt.Sprintf(`
+  own_message_labels = true
+  message_labels = [%q]
+  message_profile = {
+    profile_id = %q
+    route_override = { thread = jsonencode({limit = %d}) }
+  }
+`, label, compact, limit))
+			}
+			legacy := func(label string, limit int) helperresource.TestCheckFunc {
+				return checkRoute(t, c, &id, func(r map[string]any) error {
+					p := r["message_profile"].(map[string]any)
+					layer := p["route_override"].(map[string]any)
+					labels := jsonValue([]string{label})
+					if p["profile_id"] != compact || r["own_message_labels"] != true || jsonValue(r["message_labels"]) != labels ||
+						jsonValue(layer["thread"]) != fmt.Sprintf(`{"limit":%d}`, limit) ||
+						!strings.Contains(jsonValue(layer["changes"]), `"labels":`+labels) {
+						return fmt.Errorf("label projection and explicit Thread differ on %s", id)
+					}
+					return nil
+				})
+			}
+			layer := func(extraThread, extraHeading string) string {
+				return config(fmt.Sprintf(`
+  own_message_labels = false
+  message_profile = {
+    route_override = {
+      thread = jsonencode({limit = 2%s})
+      changes = [{id = %q, settings = jsonencode({show_number = false%s})}]
+    }
+    route_channels = {
+      telegram = {thread = jsonencode({allow = []%s})}
+    }
+  }
+`, extraThread, heading, extraHeading, extraThread))
+			}
+			both := layer(`, format = "a"`, ", show_title = true")
+			reset := layer("", "")
+			empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+			helperresource.Test(t, helperresource.TestCase{
+				ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+				Steps: []helperresource.TestStep{
+					{Config: withLabels("service", 3), Check: helperresource.ComposeTestCheckFunc(captureID(address, &id), legacy("service", 3))},
+					{Config: withLabels("service", 3), ConfigPlanChecks: empty},
+					{Config: withLabels("namespace", 3), Check: legacy("namespace", 3)},
+					{Config: withLabels("namespace", 4), Check: legacy("namespace", 4)},
+					{Config: withLabels("namespace", 4), ConfigPlanChecks: empty},
+					{Config: both, Check: helperresource.ComposeTestCheckFunc(
+						helperresource.TestCheckResourceAttr(address, "message_profile.route_override.thread", `{"format":"a","limit":2}`),
+						helperresource.TestCheckResourceAttr(address, "message_profile.route_override.changes.0.settings", `{"show_number":false,"show_title":true}`))},
+					{Config: reset, Check: checkRoute(t, c, &id, func(r map[string]any) error {
+						p := r["message_profile"].(map[string]any)
+						expected := fmt.Sprintf(`{"changes":[{"id":%q,"settings":{"show_number":false}}],"thread":{"limit":2}}`, heading)
+						if r["own_message_labels"] != false || p["profile_id"] != compact ||
+							jsonValue(p["route_override"]) != expected || jsonValue(p["route_channels"]) != `{"telegram":{"thread":{"allow":[]}}}` {
+							return fmt.Errorf("individual resets changed another setting: %v", p)
+						}
+						return nil
+					})},
+					{Config: reset, ConfigPlanChecks: empty},
+					{Config: config("  message_profile = { route_channels = { telegram = {} } }"), ExpectError: spaced("Empty Route channel")},
+					{Config: reset, ConfigPlanChecks: empty},
+				},
+			})
+		})
+	}
+}
+
+func TestAccMessageProfileUnknownRouteProfile(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	var id, tag, audit string
+	var before map[string]any
+	deleteRouteLater(t, c, &id)
+	first := acctest.ProviderConfig + routeHCL(name, name, fmt.Sprintf(`
+  message_profile = {
+    profile_id = %q
+    route_override = {thread = jsonencode({limit = 2})}
+  }
+`, builtinProfileID(t, c, "compact")))
+	unknown := acctest.ProviderConfig + `
+resource "terraform_data" "choice" {
+  input = "informational"
+}
+` + routeHCL(name, name, `
+  profile = terraform_data.choice.output
+  message_profile = { inherit = true }
+`)
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: first, Check: captureID(routeResource, &id)},
+			{PreConfig: func() {
+				before, tag = readRoute(t, c, id)
+				audit = latestProfileAudit(t, c, id)
+			}, Config: unknown, PlanOnly: true, ExpectError: spaced("Unknown Route profile")},
+			{PreConfig: func() { checkRefusedAssignment(t, c, before, tag, audit) }, Config: first, ConfigPlanChecks: helperresource.ConfigPlanChecks{
+				PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()},
+			}},
+		},
+	})
 }

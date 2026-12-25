@@ -4,7 +4,9 @@
 package provider_test
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"strings"
 	"sync/atomic"
@@ -67,8 +69,10 @@ func profilePlanRequest(t *testing.T, h *harness, name string, state tfsdk.State
 	if cfg != nil {
 		config = h.config(cfg).Raw
 		var prior map[string]tftypes.Value
-		if err := state.Raw.As(&prior); err != nil {
-			t.Fatal(err)
+		if !state.Raw.IsNull() {
+			if err := state.Raw.As(&prior); err != nil {
+				t.Fatal(err)
+			}
 		}
 		proposed = planOf(t, h.sch.Attributes, h.typ, cfg, prior)
 	}
@@ -91,7 +95,10 @@ func applyProfilePlan(t *testing.T, f *fakeMuster, req *tfprotov6.PlanResourceCh
 	return resp
 }
 
-type profileCalls struct{ preview, apply atomic.Int32 }
+type profileCalls struct {
+	preview, apply atomic.Int32
+	rateLimit      bool
+}
 
 func (c *profileCalls) handlers(t *testing.T, mux *http.ServeMux, op map[string]any, impact map[string]any, status int, commit func()) {
 	t.Helper()
@@ -119,9 +126,27 @@ func (c *profileCalls) handlers(t *testing.T, mux *http.ServeMux, op map[string]
 		check(r, false)
 		fakeJSON(w, http.StatusOK, `"1"`, impact)
 	})
+	var first atomic.Pointer[[]byte]
 	mux.HandleFunc("POST /api/v1/message-profile-changes", func(w http.ResponseWriter, r *http.Request) {
-		c.apply.Add(1)
+		n := c.apply.Add(1)
+		if c.rateLimit {
+			raw, err := io.ReadAll(r.Body)
+			if err != nil {
+				t.Error("cannot read the submitted confirmation")
+			}
+			if n == 1 {
+				first.Store(&raw)
+			} else if saved := first.Load(); saved == nil || !bytes.Equal(*saved, raw) {
+				t.Error("rate limit changed the request body")
+			}
+			r.Body = io.NopCloser(bytes.NewReader(raw))
+		}
 		check(r, true)
+		if c.rateLimit && n == 1 {
+			w.Header().Set("Retry-After", "0")
+			fakeProblem(w, http.StatusTooManyRequests, "rate_limited", "")
+			return
+		}
 		if status == http.StatusForbidden {
 			routeProblem(w, status, "forbidden", "opaque-test-review", nil)
 			return
@@ -142,6 +167,8 @@ func TestMessageProfileSavedRoutePlan(t *testing.T) {
 		want   string
 	}{
 		{"committed", http.StatusOK, ""},
+		{"rate-limited", http.StatusOK, ""},
+		{"server-error", http.StatusInternalServerError, "500"},
 		{"target", http.StatusPreconditionFailed, "changed in Muster"},
 		{"default", http.StatusConflict, "409"},
 		{"permission", http.StatusForbidden, "403"},
@@ -161,7 +188,7 @@ func TestMessageProfileSavedRoutePlan(t *testing.T) {
 			impact := map[string]any{"etag": `"1"`, "target_id": fakeDefaultRoute, "action": "assign_route", "complete": true,
 				"confirmation": "opaque-test-review", "routes": []any{map[string]any{"id": fakeDefaultRoute, "effect": "replace", "before": before,
 					"after": map[string]any{"profile_id": nil, "effective_profile_id": "MP2"}}}}
-			var calls profileCalls
+			calls := profileCalls{rateLimit: tc.name == "rate-limited"}
 			calls.handlers(t, mux, op, impact, tc.status, func() {
 				routes.change(fakeDefaultRoute, func(o map[string]any) {
 					o["message_profile"] = map[string]any{"profile_id": nil}
@@ -204,8 +231,12 @@ func TestMessageProfileSavedRoutePlan(t *testing.T) {
 				checkProfileDiagnostics(t, plan.Diagnostics, "")
 			}
 			result := applyProfilePlan(t, f, req, plan, tc.want)
-			if calls.preview.Load() != 1 || calls.apply.Load() != 1 {
-				t.Fatal("repeated analysis or confirmation")
+			attempts := int32(1)
+			if calls.rateLimit {
+				attempts++
+			}
+			if calls.preview.Load() != 1 || calls.apply.Load() != attempts {
+				t.Fatalf("analyses %d, writes %d, expected 1 and %d", calls.preview.Load(), calls.apply.Load(), attempts)
 			}
 			raw, err := result.NewState.Unmarshal(h.typ)
 			if err != nil {

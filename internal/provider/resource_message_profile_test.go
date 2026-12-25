@@ -302,3 +302,61 @@ func TestAccMessageProfileBulkDestroy(t *testing.T) {
 		},
 	})
 }
+
+func TestAccMessageProfileTransferAndOwner(t *testing.T) {
+	c := accTest(t)
+	name := "tf-acc-" + randomString(8)
+	first, second := createTeam(t, c), createTeam(t, c)
+	var route, profile string
+	deleteRouteLater(t, c, &route)
+	initial := operationsProfileConfig(name, "")
+	transfer := strings.Replace(initial, "  document = {", fmt.Sprintf("  owning_team_id = %q\n  document = {", first), 1)
+	assigned := routeHCL(name, name, fmt.Sprintf(`
+  owning_team_id = %q
+  message_profile = {
+    profile_id = muster_message_profile.this.id
+    route_override = {thread = jsonencode({limit = 2})}
+  }
+`, first))
+	replaced := routeHCL(name, name, fmt.Sprintf(`
+  owning_team_id = %q
+  message_profile = {inherit = true}
+`, second))
+	var before map[string]any
+	empty := helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: initial + assigned, Check: helperresource.ComposeTestCheckFunc(
+				captureID(messageProfileResource, &profile), captureID(routeResource, &route),
+				checkRoute(t, c, &route, func(r map[string]any) error {
+					before = r
+					p := r["message_profile"].(map[string]any)
+					if p["profile_id"] != profile || r["owning_team_id"] != first || jsonValue(p["route_override"]) != `{"thread":{"limit":2}}` {
+						return fmt.Errorf("missing initial assignment")
+					}
+					return nil
+				}))},
+			{Config: transfer + assigned, Check: checkRoute(t, c, &route, func(r map[string]any) error {
+				p, err := c.GetMessageProfileWithResponse(cleanupContext(), profile)
+				if err != nil {
+					return err
+				}
+				checkResponse(t, p.HTTPResponse, p.Body)
+				if mark(p.JSON200.OwningTeamId) != first || mark(p.JSON200.ManagedBy) != "terraform" || jsonValue(before) != jsonValue(r) {
+					return fmt.Errorf("transfer changed a compatible Route or failed to change profile owner")
+				}
+				return nil
+			})},
+			{Config: transfer + assigned, ConfigPlanChecks: empty},
+			{Config: transfer + replaced, Check: checkRoute(t, c, &route, func(r map[string]any) error {
+				p := r["message_profile"].(map[string]any)
+				if r["owning_team_id"] != second || p["profile_id"] != nil || p["route_override"] != nil || r["managed_by"] != "terraform" {
+					return fmt.Errorf("owner and replacement were not committed together")
+				}
+				return nil
+			})},
+			{Config: transfer + replaced, ConfigPlanChecks: empty},
+		},
+	})
+}

@@ -5,6 +5,7 @@ package provider
 
 import (
 	"encoding/json"
+	"net/http"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
@@ -12,6 +13,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
+	"github.com/muster-io/terraform-provider-muster/internal/client"
 	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
 )
 
@@ -47,7 +49,8 @@ func TestMessageProfileChoice(t *testing.T) {
 			t.Errorf("%s: %s, %v, %v", tc.cfg, raw, err, d)
 		}
 	}
-	for _, s := range []string{`{"inherit":true,"profile_id":"MP1"}`, `{"inherit":false}`} {
+	for _, s := range []string{`{"inherit":true,"profile_id":"MP1"}`, `{"inherit":false}`,
+		`{"route_override":{"changes":[{"id":"MB1"}]}}`, `{"route_channels":{"telegram":{}}}`, `{"route_channels":{"telegram":{"thread":"{}"}}}`} {
 		var d diag.Diagnostics
 		assignmentInput(assignmentConfig(t, s), &d)
 		if !d.HasError() {
@@ -106,5 +109,58 @@ func TestPlannedMessageProfileProjection(t *testing.T) {
 				t.Fatalf("%s changed a configured %s", tc.cfg, key)
 			}
 		}
+	}
+}
+
+func TestMessageProfileErrorPath(t *testing.T) {
+	for _, tc := range []struct {
+		object  Object
+		pointer string
+		want    path.Path
+	}{
+		{Object{Schema: &organizationSchema}, "/default_profile_id", path.Root("default_message_profile_id")},
+		{Object{Schema: &defaultRouteSchema}, "/profile_id", path.Root("message_profile").AtName("profile_id")},
+		{Object{Schema: &routeSchema}, "/change/profile_id", path.Root("message_profile").AtName("profile_id")},
+		{Object{Schema: &routeSchema}, "/replacements/0/profile_id", path.Root("message_profile").AtName("profile_id")},
+		{Object{Schema: &messageProfileSchema}, "/default_profile_id", path.Root("default_profile_id")},
+		{Object{Schema: &messageProfileSchema}, "/replacements/0/profile_id", path.Root("replacements").AtListIndex(0).AtName("profile_id")},
+	} {
+		err := &client.Error{Status: http.StatusUnprocessableEntity, Problem: client.Problem{
+			Title: "Invalid assignment", Code: "validation_failed", Errors: []client.FieldError{{Pointer: tc.pointer, Code: "unknown_id"}},
+		}}
+		ds := tc.object.ErrorDiagnostics(t.Context(), "analyze", changeError(tc.object, err))
+		if len(ds) != 1 {
+			t.Fatalf("%s diagnostics: %v", tc.pointer, ds)
+		}
+		d, ok := ds[0].(diag.DiagnosticWithPath)
+		if !ok || !d.Path().Equal(tc.want) || err.Problem.Errors[0].Pointer != tc.pointer {
+			t.Errorf("%s: %v, want %s", tc.pointer, ds, tc.want)
+		}
+	}
+}
+
+func TestMessageProfileLegacyProjection(t *testing.T) {
+	ctx := t.Context()
+	var d diag.Diagnostics
+	var route gen.Route
+	if err := json.Unmarshal([]byte(`{
+		"own_message_labels":true,"message_labels":["service"],
+		"message_profile":{"profile_id":"MP1","route_override":{
+			"changes":[{"id":"MB1","settings":{"labels":["service"],"enabled":false}}],
+			"thread":{"limit":2}},"route_channels":{"telegram":{"changes":[{"id":"MB2","settings":{"labels":["service"]}}]}}}
+	}`), &route); err != nil {
+		t.Fatal(err)
+	}
+	state := routeAssignmentState(ctx, &route, types.Object{}, &d)
+	want := assignmentConfig(t, `{"profile_id":"MP1","inherit":false,"route_override":{"changes":[{"id":"MB1","settings":"{\"enabled\":false}"}],"thread":"{\"limit\":2}"},"route_channels":{}}`)
+	if d.HasError() || !state.Equal(want) {
+		t.Fatalf("projected assignment %v: %v", state, d)
+	}
+	submit := assignmentInput(state, &d)
+	retainLabels(submit.RouteOverride, route.MessageProfile.RouteOverride, route.MessageLabels)
+	got, _ := json.Marshal(submit.RouteOverride)
+	expected, _ := json.Marshal(route.MessageProfile.RouteOverride)
+	if d.HasError() || string(got) != string(expected) {
+		t.Fatalf("lost legacy labels during layer replacement: %s", got)
 	}
 }

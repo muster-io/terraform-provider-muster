@@ -120,7 +120,22 @@ func (r *routeResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 	var config, plan routeModel
 	resp.Diagnostics.Append(req.Config.Get(ctx, &config)...)
 	resp.Diagnostics.Append(resp.Plan.Get(ctx, &plan)...)
-	if resp.Diagnostics.HasError() || !known(plan.Profile) {
+	var prior routeModel
+	if !req.State.Raw.IsNull() {
+		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	}
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if !known(plan.Profile) {
+		if !req.State.Raw.IsNull() {
+			choice := assignmentInput(config.MessageProfile, &resp.Diagnostics)
+			op := routeOperation(prior.routeSettings, plan.OwningTeamID, choice, &resp.Diagnostics)
+			if op.Action != "" {
+				resp.Diagnostics.AddAttributeError(path.Root("profile"), "Unknown Route profile",
+					"Resolve the Route profile before reviewing the Message profile change. Then save a new plan.")
+			}
+		}
 		return
 	}
 	r.withProfile(ctx, config, &plan, &resp.Diagnostics)
@@ -128,10 +143,6 @@ func (r *routeResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 		return
 	}
 	resp.Diagnostics.Append(resp.Plan.Set(ctx, plan)...)
-	var prior routeModel
-	if !req.State.Raw.IsNull() {
-		resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
-	}
 	planAssignment(ctx, r.client, routeObject(plan.Name), prior.routeSettings, plan.routeSettings, req, resp)
 }
 
@@ -201,7 +212,7 @@ func (r *routeResource) Create(ctx context.Context, req resource.CreateRequest, 
 		return
 	}
 	body := plan.input(ctx, &resp.Diagnostics)
-	writeAssignment(ctx, r.client, req.Config, &body, &resp.Diagnostics)
+	writeAssignment(ctx, r.client, req.Config, "", &body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
@@ -270,7 +281,7 @@ func (r *routeResource) Update(ctx context.Context, req resource.UpdateRequest, 
 		return
 	}
 	body := plan.input(ctx, &resp.Diagnostics)
-	writeAssignment(ctx, r.client, req.Config, &body, &resp.Diagnostics)
+	writeAssignment(ctx, r.client, req.Config, state.ID.ValueString(), &body, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}

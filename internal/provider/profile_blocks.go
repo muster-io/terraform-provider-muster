@@ -28,8 +28,8 @@ func blockList(required bool) schema.ListNestedAttribute {
 	}
 }
 
-func overrideAttributes() map[string]schema.Attribute {
-	return map[string]schema.Attribute{
+func overrideAttributes(route bool) map[string]schema.Attribute {
+	fields := map[string]schema.Attribute{
 		"blocks":       blockList(false),
 		"order":        schema.ListAttribute{Optional: true, ElementType: types.StringType, MarkdownDescription: "Local order of middle blocks by ID."},
 		"thread":       threadAttribute(),
@@ -43,6 +43,13 @@ func overrideAttributes() map[string]schema.Attribute {
 				"before":   schema.StringAttribute{Optional: true, MarkdownDescription: "Move before this Message block ID when the predecessor is absent."},
 			}}},
 	}
+	if route {
+		// A Route layer is replaced in full. Unlike document overrides,
+		// its reset commands are consumed by the write and never returned.
+		delete(fields, "reset_thread")
+		delete(fields["changes"].(schema.ListNestedAttribute).NestedObject.Attributes, "reset")
+	}
+	return fields
 }
 
 func threadAttribute() schema.StringAttribute {
@@ -52,7 +59,7 @@ func threadAttribute() schema.StringAttribute {
 func channelsAttribute(kept bool) schema.MapNestedAttribute {
 	return schema.MapNestedAttribute{Optional: true, Computed: kept,
 		MarkdownDescription: "Differences by messenger (mattermost, slack, telegram, bridge). An empty map clears the layer.",
-		NestedObject:        schema.NestedAttributeObject{Attributes: overrideAttributes()}}
+		NestedObject:        schema.NestedAttributeObject{Attributes: overrideAttributes(kept)}}
 }
 
 func documentAttribute() schema.SingleNestedAttribute {

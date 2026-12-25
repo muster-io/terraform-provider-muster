@@ -4,8 +4,11 @@
 package provider_test
 
 import (
+	"encoding/json"
+	"maps"
 	"net/http"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
@@ -94,9 +97,13 @@ func TestMessageProfileAdoptDefaultRoute(t *testing.T) {
 			"routes": []any{map[string]any{"id": fakeDefaultRoute, "effect": "replace", "before": routes.objects[fakeDefaultRoute]["message_profile"]}}}, http.StatusOK, func() {})
 	f := profileServer(t, mux)
 	h := fakeHarness(t, "muster_default_route", f)
-	_, d := h.create(map[string]any{"message_profile": map[string]any{"inherit": true}})
-	hasError(t, d, "terraform import muster_default_route.this")
-	if routes.writeCount() != 0 || calls.apply.Load() != 0 {
+	req := profilePlanRequest(t, h, "muster_default_route", h.nullState(), map[string]any{"message_profile": map[string]any{"inherit": true}})
+	plan, err := profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkProfileDiagnostics(t, plan.Diagnostics, "terraform import muster_default_route.this")
+	if routes.writeCount() != 0 || calls.preview.Load() != 1 || calls.apply.Load() != 0 {
 		t.Fatal("destructive adoption wrote before import")
 	}
 	state, d := h.create(map[string]any{"description": "adopted"})
@@ -123,8 +130,12 @@ func TestMessageProfileOrganizationAdoption(t *testing.T) {
 			"routes": []any{map[string]any{"id": "RT1", "effect": "pin"}}}, http.StatusOK, func() {})
 	f := profileServer(t, mux)
 	h := fakeHarness(t, "muster_organization", f)
-	_, d := h.create(map[string]any{"default_message_profile_id": "MP2"})
-	hasError(t, d, "terraform import muster_organization.this")
+	adopt := profilePlanRequest(t, h, "muster_organization", h.nullState(), map[string]any{"default_message_profile_id": "MP2"})
+	refused, err := profileProtocol(t, f).PlanResourceChange(t.Context(), adopt)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkProfileDiagnostics(t, refused.Diagnostics, "terraform import muster_organization.this")
 	if calls.apply.Load() != 0 {
 		t.Fatal("adoption pinned Routes")
 	}
@@ -172,5 +183,121 @@ func TestMessageProfileTransfer(t *testing.T) {
 	applyProfilePlan(t, f, req, plan, "no matching confirmation")
 	if calls.apply.Load() != 0 {
 		t.Fatal("changed target ETag accepted")
+	}
+}
+
+func TestMessageProfileSafeAdoption(t *testing.T) {
+	for _, name := range []string{"muster_default_route", "muster_organization"} {
+		for _, drift := range []bool{false, true} {
+			t.Run(name+map[bool]string{true: "-drift", false: "-unchanged"}[drift], func(t *testing.T) {
+				mux := http.NewServeMux()
+				cfg := map[string]any{"default_message_profile_id": "MP2"}
+				op := map[string]any{"action": "change_default", "default_profile_id": "MP2", "managed_by": "terraform"}
+				impact := map[string]any{"action": "change_default", "etag": `"1"`, "complete": true, "confirmation": "opaque-test-review",
+					"routes": []any{map[string]any{"id": "RT1", "effect": "follow"}}}
+				obj := organizationObject()
+				obj["default_message_profile_id"] = "MP1"
+				read, write := "/api/v1/organization", "/api/v1/organization"
+				if name == "muster_default_route" {
+					routes := newFakeRouting(t)
+					obj = routes.objects[fakeDefaultRoute]
+					obj["message_profile"] = map[string]any{"profile_id": "MP1"}
+					cfg = map[string]any{"message_profile": map[string]any{"profile_id": "MP2"}}
+					op = map[string]any{"action": "assign_route", "route_id": fakeDefaultRoute, "profile_id": "MP2", "managed_by": "terraform"}
+					impact["action"] = "assign_route"
+					impact["routes"] = []any{map[string]any{"id": fakeDefaultRoute, "effect": "replace", "before": obj["message_profile"]}}
+					read, write = "/api/v1/routes", "/api/v1/routes/"+fakeDefaultRoute
+				}
+				var changed atomic.Bool
+				var writes atomic.Int32
+				mux.HandleFunc("GET "+read, func(w http.ResponseWriter, _ *http.Request) {
+					item := maps.Clone(obj)
+					item["etag"] = `"1"`
+					if changed.Load() {
+						item["etag"] = `"2"`
+						if name == "muster_default_route" {
+							item["message_profile"] = map[string]any{"profile_id": "MP3"}
+						} else {
+							item["default_message_profile_id"] = "MP3"
+						}
+					}
+					if name == "muster_default_route" {
+						item = map[string]any{"items": []any{item}}
+					}
+					fakeJSON(w, http.StatusOK, "", item)
+				})
+				mux.HandleFunc("PUT "+write, func(w http.ResponseWriter, r *http.Request) {
+					writes.Add(1)
+					if r.Header.Get("If-Match") != `"1"` {
+						t.Error("adoption used a fresh ETag")
+					}
+					if changed.Load() {
+						fakeProblem(w, http.StatusPreconditionFailed, "changed", "")
+						return
+					}
+					var input map[string]any
+					if json.NewDecoder(r.Body).Decode(&input) != nil || input["managed_by"] != "terraform" {
+						t.Error("missing adoption mark")
+					}
+					result := maps.Clone(obj)
+					for key, value := range cfg {
+						if jsonValue(input[key]) != jsonValue(value) {
+							t.Error("missing proposed assignment")
+						}
+						result[key] = value
+					}
+					result["managed_by"], result["etag"] = "terraform", `"2"`
+					fakeJSON(w, http.StatusOK, `"2"`, result)
+				})
+				var calls profileCalls
+				calls.handlers(t, mux, op, impact, http.StatusOK, func() {})
+				f := profileServer(t, mux)
+				h := fakeHarness(t, name, f)
+				req := profilePlanRequest(t, h, name, h.nullState(), cfg)
+				plan, err := profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+				if err != nil {
+					t.Fatal(err)
+				}
+				report := checkProfileDiagnostics(t, plan.Diagnostics, "")
+				if calls.preview.Load() != 1 || !strings.Contains(report, impact["action"].(string)) || writes.Load() != 0 {
+					t.Fatal("adoption effects were not reviewed before saving the plan")
+				}
+				changed.Store(drift)
+				want := ""
+				if drift {
+					want = "changed in Muster"
+				}
+				result := applyProfilePlan(t, f, req, plan, want)
+				value, err := result.NewState.Unmarshal(h.typ)
+				if err != nil || value.IsNull() != drift || writes.Load() != 1 || calls.preview.Load() != 1 || calls.apply.Load() != 0 {
+					t.Fatal("incorrect adoption state, repeated analysis or unexpected write")
+				}
+			})
+		}
+	}
+}
+
+func TestMessageProfileReadAccess(t *testing.T) {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/organization", func(w http.ResponseWriter, _ *http.Request) {
+		fakeJSON(w, http.StatusOK, `"1"`, organizationObject())
+	})
+	mux.HandleFunc("PUT /api/v1/organization", func(http.ResponseWriter, *http.Request) {
+		t.Error("hidden presentation was written")
+	})
+	f := profileServer(t, mux)
+	h := fakeHarness(t, "muster_organization", f)
+	for _, cfg := range []map[string]any{
+		{"message_status_styles": map[string]any{}},
+		{"message_label_exclusions": []any{}},
+	} {
+		req := profilePlanRequest(t, h, "muster_organization", h.nullState(), cfg)
+		plan, err := profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkProfileDiagnostics(t, plan.Diagnostics, "message-profiles:read")
+		_, diags := h.create(cfg)
+		hasError(t, diags, "message-profiles:read")
 	}
 }

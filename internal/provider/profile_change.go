@@ -8,6 +8,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -73,6 +74,35 @@ func impactText(p gen.ProfileImpact) string {
 	return string(text)
 }
 
+// The analysis body uses operation fields. The same fields in Terraform
+// live on the initiating resource, including the Route's nested assignment.
+func changeError(o Object, err error) error {
+	var problem *client.Error
+	if !errors.As(err, &problem) || len(problem.Problem.Errors) == 0 {
+		return err
+	}
+	mapped := *problem
+	mapped.Problem.Errors = slices.Clone(problem.Problem.Errors)
+	for i, field := range mapped.Problem.Errors {
+		pointer := strings.TrimPrefix(field.Pointer, "/change/")
+		if pointer != field.Pointer {
+			pointer = "/" + pointer
+		}
+		switch o.Schema {
+		case &organizationSchema:
+			if pointer == "/default_profile_id" {
+				pointer = "/default_message_profile_id"
+			}
+		case &routeSchema, &defaultRouteSchema:
+			if pointer == "/profile_id" || pointer == "/replacements/0/profile_id" {
+				pointer = "/message_profile/profile_id"
+			}
+		}
+		mapped.Problem.Errors[i].Pointer = pointer
+	}
+	return &mapped
+}
+
 func analyzeProfileChange(ctx context.Context, c *client.Client, o Object, etag string, op gen.ProfileChange,
 	diags *diag.Diagnostics) *gen.ProfileImpact {
 	if op.Action != gen.DeleteProfile {
@@ -87,7 +117,7 @@ func analyzeProfileChange(ctx context.Context, c *client.Client, o Object, etag 
 		impact, _, err = answerOf(r.HTTPResponse, r.Body, r.JSON200, func(p *gen.ProfileImpact) *string { return &p.Etag })
 	}
 	if err != nil {
-		diags.Append(o.ErrorDiagnostics(ctx, "analyze", err)...)
+		diags.Append(o.ErrorDiagnostics(ctx, "analyze", changeError(o, err))...)
 		return nil
 	}
 	if impact.Etag != etag || etag == "" || impact.Action != string(op.Action) || impact.Applied {
@@ -199,7 +229,7 @@ func applyProfileChange(ctx context.Context, c *client.Client, o Object, etag st
 	if err != nil {
 		// An intermediary can echo the submitted body in an error response.
 		// Keep the HTTP status but never pass such a response on to the CLI.
-		for _, d := range o.ErrorDiagnostics(ctx, "confirm", err) {
+		for _, d := range o.ErrorDiagnostics(ctx, "confirm", changeError(o, err)) {
 			if strings.Contains(d.Summary()+d.Detail(), *review.Request.Confirmation) {
 				diags.AddError("Cannot confirm Message profile change",
 					fmt.Sprintf("Muster answered %d. Check permissions and run a new plan.", client.StatusOf(err)))
@@ -212,6 +242,36 @@ func applyProfileChange(ctx context.Context, c *client.Client, o Object, etag st
 	if r.JSON200 == nil || !r.JSON200.Applied {
 		diags.AddError("Muster did not confirm the Message profile change", "Read the current settings and run a new plan.")
 	}
+}
+
+// A Create request has no private plan data. For a safe direct PUT, keep
+// the reviewed version alongside the fingerprint. A second planning request
+// must reproduce both values. Never put a confirmation in public state.
+func planAdoption(ctx context.Context, tag string, impact *gen.ProfileImpact, resp *resource.ModifyPlanResponse) {
+	if resp.Diagnostics.HasError() {
+		return
+	}
+	if tag == "" {
+		resp.Diagnostics.AddError("Missing ETag for adoption", "Refresh the singleton before saving this plan.")
+		return
+	}
+	var report string
+	if impact != nil {
+		report = impactText(*impact)
+		resp.Diagnostics.AddWarning("Review Message profile changes before adopting",
+			"Discard this plan and review a new one if .profile_change_id changes.\n"+report)
+	}
+	id := reviewFingerprint([]byte(report)).ValueString() + ":" + tag
+	resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("profile_change_id"), types.StringValue(id))...)
+}
+
+func adoptionETag(review types.String, diags *diag.Diagnostics) string {
+	digest, tag, ok := strings.Cut(review.ValueString(), ":")
+	if !ok || len(digest) != sha256.Size*2 || tag == "" {
+		diags.AddError("Missing planned Message profile version", "Run a new plan before adopting this singleton.")
+		return ""
+	}
+	return tag
 }
 
 func importBeforeChange(o Object, resourceName string, diags *diag.Diagnostics) {
