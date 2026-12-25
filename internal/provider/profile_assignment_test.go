@@ -393,6 +393,64 @@ func TestMessageProfileChangedLabelBinding(t *testing.T) {
 	}
 }
 
+func TestMessageProfileLabelListTypes(t *testing.T) {
+	root := path.Root("message_profile")
+	for _, channel := range []string{"", "telegram"} {
+		for _, field := range []string{"blocks", "changes"} {
+			for _, tc := range []struct {
+				settings          string
+				invalid, explicit bool
+			}{
+				{`{"enabled":false}`, false, false},
+				{`{"labels":[]}`, false, true},
+				{`{"labels":["service"]}`, false, true},
+				{`{"labels":null}`, true, true},
+				{`{"labels":false}`, true, true},
+				{`{"labels":["service",null]}`, true, true},
+				{`{"labels":["service",2]}`, true, true},
+				{`{"labels":[{}]}`, true, true},
+			} {
+				entry := map[string]any{"id": "MB1", "settings": tc.settings}
+				if field == "blocks" {
+					entry["kind"] = "labels"
+				}
+				layer := map[string]any{field: []any{entry}, "thread": `{"limit":2}`}
+				cfg := map[string]any{"route_override": layer}
+				at := root.AtName("route_override")
+				if channel != "" {
+					cfg = map[string]any{"route_channels": map[string]any{channel: layer}}
+					at = root.AtName("route_channels").AtMapKey(channel)
+				}
+				raw, err := json.Marshal(cfg)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var d diag.Diagnostics
+				p := assignmentInput(assignmentConfig(t, string(raw)), &d)
+				if d.HasError() != tc.invalid {
+					t.Fatalf("unexpected result for %s: %v", raw, d)
+				}
+				if tc.invalid {
+					diagnostic, ok := d[0].(diag.DiagnosticWithPath)
+					if !ok || !diagnostic.Path().Equal(at.AtName(field).AtListIndex(0).AtName("settings")) || d[0].Summary() != "Invalid Route label list" {
+						t.Fatalf("wrong diagnostic for %s: %v", raw, d)
+					}
+				}
+				selection := routeLayer(p, channel)
+				_, set := localLabelSelection(selection, "MB1")
+				if set != tc.explicit || field == "changes" && declaresLabels(selection, "MB1") != set {
+					t.Fatalf("lost key presence for %s", raw)
+				}
+			}
+		}
+	}
+	var d diag.Diagnostics
+	assignmentInput(assignmentConfig(t, `{"route_override":{"changes":[{"id":"MB2","settings":"{\"labels\":\"all\"}"}]}}`), &d)
+	if d.HasError() {
+		t.Fatal("a string mode on Alerts must remain valid")
+	}
+}
+
 func TestMessageProfileLabelConstraints(t *testing.T) {
 	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "labels", Settings: map[string]any{"labels": []any{"namespace"}}}}}
 	edit := func(label string) *gen.ProfileOverride {

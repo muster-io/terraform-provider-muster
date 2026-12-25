@@ -1427,16 +1427,18 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
       { id = "MB000000000003", kind = "alerts", settings = jsonencode({labels = [%q]}) },
 `, label))
 			}
-			layer := func(body string) string {
+			layers := func(body, channels string) string {
 				return route(fmt.Sprintf(`
   own_message_labels = true
   message_labels = ["service"]
   message_profile = {
     profile_id = muster_message_profile.this.id
     route_override = {%s}
+    %s
   }
-`, body))
+`, body, channels))
 			}
+			layer := func(body string) string { return layers(body, "") }
 			check := func(wantParent string, wantAlerts bool) helperresource.TestCheckFunc {
 				return checkRoute(t, c, &id, func(r map[string]any) error {
 					p := r["message_profile"].(map[string]any)
@@ -1473,10 +1475,21 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 			both := initial + layer(`changes = [{id = "MB000000000003", settings = jsonencode({labels = ["service"]})}]`)
 			reset := initial + layer("")
 			const sameLabels = `changes = [{id = "MB000000000002", settings = jsonencode({labels = ["service"]})}]`
+			channel := func(body string) string { return "route_channels = {telegram = {" + body + "}}" }
 			explicit := initial + layer(sameLabels)
+			explicitChannel := initial + layers("", channel(sameLabels))
+			invalid := strings.Replace(sameLabels, `["service"]`, "null", 1) + `,thread = jsonencode({limit = 2})`
+			nullCommon := initial + layer(invalid)
+			nullChannel := initial + layers("", channel(invalid))
 			conflict := initial + layer(strings.Replace(sameLabels, "service", "pod", 1))
+			clearSelections := initial + layers("", "route_channels = {}")
 			var snapshot map[string]any
 			var tag, audit string
+			capture := func() {
+				snapshot, tag = readRoute(t, c, id)
+				audit = latestProfileAudit(t, c, id)
+			}
+			unchanged := func() { checkRefusedAssignment(t, c, snapshot, tag, audit) }
 			changed := parent("cluster") + layer("")
 			const addLabels = `blocks = [{id = "MB000000000004", kind = "labels", settings = jsonencode({source = "common"})}]`
 			repeated := parent("cluster") + layer(addLabels)
@@ -1501,12 +1514,15 @@ func TestAccMessageProfileSeparateLabels(t *testing.T) {
 				{Config: explicit, Check: helperresource.ComposeTestCheckFunc(check("namespace", false),
 					helperresource.TestCheckResourceAttr(address, "message_profile.route_override.changes.0.id", "MB000000000002"))},
 				{Config: explicit, ConfigPlanChecks: empty},
-				{PreConfig: func() {
-					snapshot, tag = readRoute(t, c, id)
-					audit = latestProfileAudit(t, c, id)
-				}, Config: conflict, ExpectError: spaced("Conflicting Route label selections")},
-				{PreConfig: func() { checkRefusedAssignment(t, c, snapshot, tag, audit) }, Config: reset, Check: check("namespace", false)},
+				{PreConfig: capture, Config: nullCommon, PlanOnly: true, ExpectError: spaced("Invalid Route label list")},
+				{PreConfig: unchanged, Config: conflict, ExpectError: spaced("Conflicting Route label selections")},
+				{PreConfig: unchanged, Config: reset, Check: check("namespace", false)},
 				{Config: reset, ConfigPlanChecks: empty, Check: check("namespace", false)},
+				{Config: explicitChannel, Check: helperresource.TestCheckResourceAttr(address, "message_profile.route_channels.telegram.changes.0.id", "MB000000000002")},
+				{Config: explicitChannel, ConfigPlanChecks: empty},
+				{PreConfig: capture, Config: nullChannel, PlanOnly: true, ExpectError: spaced("Invalid Route label list")},
+				{PreConfig: unchanged, Config: clearSelections, Check: check("namespace", false)},
+				{Config: clearSelections, ConfigPlanChecks: empty, Check: check("namespace", false)},
 				{Config: changed, Check: check("cluster", false)},
 				{Config: changed, ConfigPlanChecks: empty},
 				{Config: repeated, Check: verifyRepeated},

@@ -87,9 +87,35 @@ func assignmentInput(cfg types.Object, diags *diag.Diagnostics) *gen.RouteMessag
 	return p
 }
 
+// An edit can target an inherited Alerts block, where labels can also
+// be a mode name. Null is never a list or a mode.
+func checkRouteLabelList(settings map[string]any, at path.Path, allowMode bool, diags *diag.Diagnostics) {
+	raw, set := settings["labels"]
+	if !set {
+		return
+	}
+	if _, mode := raw.(string); mode && allowMode {
+		return
+	}
+	list, ok := raw.([]any)
+	if !ok || slices.ContainsFunc(list, func(item any) bool { _, text := item.(string); return !text }) {
+		diags.AddAttributeError(at, "Invalid Route label list", "Use a JSON array of strings for labels. Use [] for an empty list or omit the key to remove the setting.")
+	}
+}
+
 func checkRouteLayer(layer gen.ProfileOverride, at path.Path, channel bool, diags *diag.Diagnostics) {
+	if layer.Blocks != nil {
+		for i, block := range *layer.Blocks {
+			if block.Kind == "labels" {
+				checkRouteLabelList(block.Settings, at.AtName("blocks").AtListIndex(i).AtName("settings"), false, diags)
+			}
+		}
+	}
 	if layer.Changes != nil {
 		for i, edit := range *layer.Changes {
+			if edit.Settings != nil {
+				checkRouteLabelList(*edit.Settings, at.AtName("changes").AtListIndex(i).AtName("settings"), true, diags)
+			}
 			if edit.Before == nil && edit.After == nil && (edit.Settings == nil || len(*edit.Settings) == 0) {
 				diags.AddAttributeError(at.AtName("changes").AtListIndex(i), "Empty Message block change",
 					"Remove the entry to reset the block, or keep at least one setting or position.")
@@ -220,16 +246,22 @@ func separateLabels(layer *gen.ProfileOverride, id string, labels []string) {
 	}
 }
 
-func declaresLabels(layer *gen.ProfileOverride, id string) bool {
-	if layer == nil || layer.Changes == nil {
-		return false
-	}
-	for _, edit := range *layer.Changes {
-		if edit.Id == id && edit.Settings != nil && (*edit.Settings)["labels"] != nil {
-			return true
+func changedLabelSelection(layer *gen.ProfileOverride, id string) (any, bool) {
+	if layer != nil && layer.Changes != nil {
+		for _, edit := range *layer.Changes {
+			if edit.Id == id && edit.Settings != nil {
+				if list, set := (*edit.Settings)["labels"]; set {
+					return list, true
+				}
+			}
 		}
 	}
-	return false
+	return nil, false
+}
+
+func declaresLabels(layer *gen.ProfileOverride, id string) bool {
+	_, set := changedLabelSelection(layer, id)
+	return set
 }
 
 func routeLayer(p *gen.RouteMessageProfile, name string) *gen.ProfileOverride {
@@ -346,29 +378,24 @@ func projectedAssignment(ctx context.Context, doc gen.MessageProfileDocument, ro
 }
 
 // A Route-local change overrides settings on a Route-local block too.
-func localLabelSelection(layer *gen.ProfileOverride, id string) any {
-	if layer.Changes != nil {
-		for _, edit := range *layer.Changes {
-			if edit.Id == id && edit.Settings != nil {
-				if list, ok := (*edit.Settings)["labels"]; ok {
-					return list
-				}
-			}
-		}
+func localLabelSelection(layer *gen.ProfileOverride, id string) (any, bool) {
+	if list, set := changedLabelSelection(layer, id); set {
+		return list, true
 	}
 	if layer.Blocks != nil {
 		for _, block := range *layer.Blocks {
 			if block.Id == id {
-				return block.Settings["labels"]
+				list, set := block.Settings["labels"]
+				return list, set
 			}
 		}
 	}
-	return nil
+	return nil, false
 }
 
 func checkLabelSelection(layer *gen.ProfileOverride, channel, id string, labels []string, diags *diag.Diagnostics) bool {
-	list := localLabelSelection(layer, id)
-	if list == nil {
+	list, set := localLabelSelection(layer, id)
+	if !set {
 		return false
 	}
 	if !equalLabelList(list, labels) {
