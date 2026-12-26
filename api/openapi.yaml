@@ -23619,6 +23619,12 @@ components:
           $ref: '#/components/schemas/PublicId'
         destination_id:
           $ref: '#/components/schemas/PublicId'
+        destination_etag:
+          type: string
+          description: |
+            Quoted ETag of the selected Destination from listDestinations or getDestination.
+            For a preview supply destination_id with this field (422 if missing). A test uses
+            the Destination in the path. A stale ETag returns 412 before rendering or sending.
         event:
           $ref: '#/components/schemas/LifecycleEvent'
         timeline_entry_id:
