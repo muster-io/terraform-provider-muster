@@ -3,12 +3,12 @@
 page_title: "muster_organization Resource - Muster"
 subcategory: ""
 description: |-
-  The Organization's settings with its default Notification rules (getOrganization, updateOrganization). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their managed_by mark. Any import id imports them.
+  The Organization's settings with its default Notification rules (getOrganization, updateOrganization). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their managed_by mark. Any import id imports them. Import before changing the default Message profile.
 ---
 
 # muster_organization (Resource)
 
-The Organization's settings with its default Notification rules (`getOrganization`, `updateOrganization`). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their `managed_by` mark. Any import id imports them.
+The Organization's settings with its default Notification rules (`getOrganization`, `updateOrganization`). They exist once: creating the resource adopts them and writes the attributes of the configuration onto them, each attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes none of them and only clears their `managed_by` mark. Any import id imports them. Import before changing the default Message profile.
 
 ## Example Usage
 
@@ -46,11 +46,15 @@ variable "heartbeat_url" {
 ### Optional
 
 - `buttons` (Attributes) The Organization's button set: the buttons that the Root messages of the Destinations that follow it show. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--buttons))
+- `default_message_profile_id` (String) An Organization or built-in Message profile ID. Review the effects on inheriting Routes before applying a change. Left out, it keeps its value in Muster, which is read into the state.
 - `instance_labels` (List of String) The labels whose values name the instance of an Alert. Left out, it keeps its value in Muster, which is read into the state.
+- `message_label_exclusions` (List of String) Label names or wildcard patterns to exclude. An empty list clears the exclusions. Left out, it keeps its value in Muster, which is read into the state.
+- `message_status_styles` (Attributes) Colors and emoji for all five message statuses. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--message_status_styles))
 - `name` (String) The Organization's name. Left out, it keeps its value in Muster, which is read into the state.
 - `notification_rules` (Attributes) The default Notification rules, which every User whose rules are "As in the Organization" follows at once; a User with rules of their own keeps them. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--notification_rules))
 - `oidc_token_grace_seconds` (Number) How long the Personal access tokens of an account that signs in through OIDC, without an offline token, keep working after its last OIDC sign-in. Left out, it keeps its value in Muster, which is read into the state.
 - `outgoing_heartbeat` (Attributes) The Outgoing heartbeat: Muster's own regular signal to an external dead man's switch. Left out, it keeps its settings in Muster and is not read into the state; set, the attributes it leaves out keep their values in Muster. (see [below for nested schema](#nestedatt--outgoing_heartbeat))
+- `reset_route_ids` (List of String) When replacing the Organization default, reset these customized inheriting Routes to the new default instead of pinning their old choice.
 - `retention` (Attributes) The retention periods, in days. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--retention))
 - `severity_label` (String) The label that carries the severity of an Alert. Left out, it keeps its value in Muster, which is read into the state.
 - `severity_mapping` (Attributes List) The values of the severity label mapped to Severity levels; a value without an entry counts as `warning`. Left out, it keeps its value in Muster, which is read into the state. (see [below for nested schema](#nestedatt--severity_mapping))
@@ -66,6 +70,8 @@ variable "heartbeat_url" {
 ### Read-Only
 
 - `etag` (String) The object's ETag from Muster's last answer, sent as `If-Match` with every update and delete.
+- `managed_by` (String) The management mark read from Muster. The next apply sets it to terraform, including after import.
+- `profile_change_id` (String) Fingerprint of the last Message profile review or the original version on direct adoption. A different impact invalidates the plan.
 
 <a id="nestedatt--buttons"></a>
 ### Nested Schema for `buttons`
@@ -86,6 +92,63 @@ Optional:
 
 - `preset` (String) With `snooze_preset`, the Snooze preset: `tomorrow` or `week_start`.
 - `snooze_seconds` (Number) With `snooze`, the Snooze duration in seconds.
+
+
+
+<a id="nestedatt--message_status_styles"></a>
+### Nested Schema for `message_status_styles`
+
+Required:
+
+- `acknowledged` (Attributes) The acknowledged style. (see [below for nested schema](#nestedatt--message_status_styles--acknowledged))
+- `firing` (Attributes) The firing style. (see [below for nested schema](#nestedatt--message_status_styles--firing))
+- `resolved` (Attributes) The resolved style. (see [below for nested schema](#nestedatt--message_status_styles--resolved))
+- `snoozed` (Attributes) The snoozed style. (see [below for nested schema](#nestedatt--message_status_styles--snoozed))
+- `storm` (Attributes) The storm style. (see [below for nested schema](#nestedatt--message_status_styles--storm))
+
+<a id="nestedatt--message_status_styles--acknowledged"></a>
+### Nested Schema for `message_status_styles.acknowledged`
+
+Required:
+
+- `color` (String) A number sign and six hexadecimal digits.
+- `emoji` (String) One status emoji.
+
+
+<a id="nestedatt--message_status_styles--firing"></a>
+### Nested Schema for `message_status_styles.firing`
+
+Required:
+
+- `color` (String) A number sign and six hexadecimal digits.
+- `emoji` (String) One status emoji.
+
+
+<a id="nestedatt--message_status_styles--resolved"></a>
+### Nested Schema for `message_status_styles.resolved`
+
+Required:
+
+- `color` (String) A number sign and six hexadecimal digits.
+- `emoji` (String) One status emoji.
+
+
+<a id="nestedatt--message_status_styles--snoozed"></a>
+### Nested Schema for `message_status_styles.snoozed`
+
+Required:
+
+- `color` (String) A number sign and six hexadecimal digits.
+- `emoji` (String) One status emoji.
+
+
+<a id="nestedatt--message_status_styles--storm"></a>
+### Nested Schema for `message_status_styles.storm`
+
+Required:
+
+- `color` (String) A number sign and six hexadecimal digits.
+- `emoji` (String) One status emoji.
 
 
 

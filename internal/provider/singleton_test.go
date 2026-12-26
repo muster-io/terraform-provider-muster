@@ -858,49 +858,56 @@ func TestImportSingleton(t *testing.T) {
 
 func TestKeepPlanUnchanged(t *testing.T) {
 	ctx := t.Context()
-	for _, name := range []string{"muster_organization", "muster_outbound_policy", "muster_oidc_settings"} {
-		h := newHarness(t, name, "/x", map[string]any{})
-		typ := h.typ
-		prior := map[string]any{"etag": `"7"`}
-		for attrName, a := range h.sch.Attributes {
-			if _, isString := a.GetType().ValueType(ctx).(types.String); isString && a.IsComputed() && attrName != "etag" {
-				prior[attrName] = "kept"
+	for _, tc := range []struct{ name, field, old, next string }{
+		{"muster_organization", "name", "Example", "Updated"},
+		{"muster_outbound_policy", "policy", "standard", "strict"},
+		{"muster_oidc_settings", "display_name", "Sign in", "Example"},
+	} {
+		h := newHarness(t, tc.name, "/x", map[string]any{})
+		prior := map[string]any{"etag": `"7"`, tc.field: tc.old}
+		if tc.name == "muster_organization" {
+			prior["managed_by"] = provider.ManagedBy
+			prior["profile_change_id"] = "previous-review"
+		}
+		state := h.state(prior)
+		var values map[string]tftypes.Value
+		if err := state.Raw.As(&values); err != nil {
+			t.Fatal(err)
+		}
+
+		modify := func(prior tfsdk.State, cfg map[string]any, attrs map[string]tftypes.Value) tfsdk.Plan {
+			t.Helper()
+			p := tfsdk.Plan{Schema: h.sch, Raw: planOf(t, h.sch.Attributes, h.typ, cfg, attrs)}
+			resp := &resource.ModifyPlanResponse{Plan: p}
+			h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{
+				State: prior, Plan: p, Config: h.config(cfg),
+			}, resp)
+			mustOK(t, resp.Diagnostics)
+			return resp.Plan
+		}
+		if p := modify(state, map[string]any{}, values); !p.Raw.Equal(state.Raw) {
+			t.Fatalf("%s: a plan that changes nothing is %v", tc.name, p.Raw)
+		}
+		cfg := map[string]any{tc.field: tc.next}
+		changed := modify(state, cfg, values)
+		got := tfsdk.State{Schema: h.sch, Raw: changed.Raw}
+		if !stringAt(t, got, path.Root("etag")).IsUnknown() || stringAt(t, got, path.Root(tc.field)).ValueString() != tc.next {
+			t.Fatalf("%s: change to %s planned %v", tc.name, tc.field, changed.Raw)
+		}
+		create := modify(h.nullState(), cfg, nil)
+		want := tfsdk.Plan{Schema: h.sch, Raw: planOf(t, h.sch.Attributes, h.typ, cfg, nil)}
+		if tc.name == "muster_organization" {
+			for _, key := range []string{"managed_by", "profile_change_id"} {
+				a := h.sch.Attributes[key]
+				if !a.IsComputed() || a.IsOptional() || a.IsRequired() || !stringAt(t, got, path.Root(key)).Equal(stringAt(t, state, path.Root(key))) {
+					t.Fatalf("%s: %s must be read-only and survive unrelated updates", tc.name, key)
+				}
 			}
+			mustOK(t, want.SetAttribute(ctx, path.Root("managed_by"), types.StringValue(provider.ManagedBy)))
+			mustOK(t, want.SetAttribute(ctx, path.Root("profile_change_id"), types.StringNull()))
 		}
-		state := tfsdk.State{Schema: h.sch, Raw: tfValue(t, typ, prior)}
-		var priorValues map[string]tftypes.Value
-		_ = state.Raw.As(&priorValues)
-		unchanged := planOf(t, h.sch.Attributes, typ, map[string]any{}, priorValues)
-
-		resp := &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: h.sch, Raw: unchanged}}
-		h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{State: state,
-			Plan: resp.Plan}, resp)
-		mustOK(t, resp.Diagnostics)
-		if !resp.Plan.Raw.Equal(state.Raw) {
-			t.Fatalf("%s: a plan that changes nothing is %v", name, resp.Plan.Raw)
-		}
-
-		var changedAttr string
-		for attrName := range prior {
-			if attrName != "etag" {
-				changedAttr = attrName
-				break
-			}
-		}
-		changed := planOf(t, h.sch.Attributes, typ, map[string]any{changedAttr: "new"}, priorValues)
-		resp = &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: h.sch, Raw: changed}}
-		h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{State: state,
-			Plan: resp.Plan}, resp)
-		mustOK(t, resp.Diagnostics)
-		if etag := attribute[types.String](t, tfsdk.State{Schema: h.sch, Raw: resp.Plan.Raw}, path.Root("etag")); !etag.IsUnknown() {
-			t.Fatalf("%s: a change of %s planned the etag %s", name, changedAttr, etag)
-		}
-
-		created := &resource.ModifyPlanResponse{Plan: tfsdk.Plan{Schema: h.sch, Raw: changed}}
-		h.r.(resource.ResourceWithModifyPlan).ModifyPlan(ctx, resource.ModifyPlanRequest{State: h.nullState(),
-			Plan: created.Plan}, created)
-		if !created.Plan.Raw.Equal(changed) {
-			t.Fatalf("%s: a create plan changed", name)
+		if !create.Raw.Equal(want.Raw) {
+			t.Fatalf("%s: unexpected create plan %v", tc.name, create.Raw)
 		}
 	}
 }

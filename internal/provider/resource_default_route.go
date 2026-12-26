@@ -11,6 +11,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	"github.com/hashicorp/terraform-plugin-framework/resource/schema"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 
 	"github.com/muster-io/terraform-provider-muster/internal/client/gen"
 )
@@ -40,7 +41,8 @@ var defaultRouteSchema = schema.Schema{
 		"attribute that the configuration leaves out keeping its value in Muster; destroying the resource changes " +
 		"none of its settings and only clears its `managed_by` mark. It has the attributes of `muster_route` but " +
 		"`name`, `matchers` and `profile`. Its position, the Destinations and chains as read, the Storm, the counts " +
-		"and the template error are not attributes. Any import id imports it.",
+		"and the template error are not attributes. Any import id imports it. Import before changing the " +
+		"Message profile assignment, even when returning to inheritance without local differences.",
 	Attributes: routeAttributes(true),
 }
 
@@ -92,7 +94,18 @@ func (r *defaultRouteResource) ValidateConfig(ctx context.Context, req resource.
 
 func (r *defaultRouteResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanRequest,
 	resp *resource.ModifyPlanResponse) {
-	KeepPlanUnchanged(ctx, req, resp)
+	if req.Plan.Raw.IsNull() || r.client == nil {
+		return
+	}
+	var prior, plan routeSettings
+	resp.Diagnostics.Append(resp.Plan.Get(ctx, &plan)...)
+	if req.State.Raw.IsNull() {
+		planManagement(ctx, req, resp)
+		r.planAdoption(ctx, req.Config, resp)
+		return
+	}
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	planAssignment(ctx, r.client, r.singleton().Object, prior, plan, req, resp)
 }
 
 func (r *defaultRouteResource) Create(ctx context.Context, req resource.CreateRequest,
@@ -102,7 +115,15 @@ func (r *defaultRouteResource) Create(ctx context.Context, req resource.CreateRe
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
-	r.write(ctx, plan, "", &resp.State, &resp.Diagnostics)
+	var cfg routeSettings
+	resp.Diagnostics.Append(req.Config.Get(ctx, &cfg)...)
+	var etag string
+	if !cfg.MessageProfile.IsNull() || !cfg.OwningTeamID.IsNull() {
+		etag = adoptionETag(plan.Review, &resp.Diagnostics)
+	}
+	if !resp.Diagnostics.HasError() {
+		r.write(ctx, req.Config, plan, types.Object{}, etag, &resp.State, &resp.Diagnostics)
+	}
 }
 
 func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRequest,
@@ -113,29 +134,45 @@ func (r *defaultRouteResource) Update(ctx context.Context, req resource.UpdateRe
 	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
-	r.write(ctx, plan, state.ETag.ValueString(), &resp.State, &resp.Diagnostics)
+	if route, tag, confirmed := confirmRoute(ctx, r.client, r.singleton().Object, state, plan, req, resp); confirmed {
+		if !resp.Diagnostics.HasError() {
+			m := routeSettingsOf(ctx, route, tag, plan, &resp.Diagnostics)
+			storeRouteState(ctx, r.client, route, m, plan.MessageProfile, true, nil, &resp.State, &resp.Diagnostics)
+		}
+		return
+	}
+	if !resp.Diagnostics.HasError() {
+		r.write(ctx, req.Config, plan, state.MessageProfile, state.ETag.ValueString(), &resp.State, &resp.Diagnostics)
+	}
 }
 
-func (r *defaultRouteResource) write(ctx context.Context, plan routeSettings, etag string, state *tfsdk.State,
+func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan routeSettings, prior types.Object, etag string, state *tfsdk.State,
 	diags *diag.Diagnostics) {
+	var retained retainedLabels
 	written, writtenETag, d := r.singleton().Write(ctx, etag, func(body *gen.RouteInput) diag.Diagnostics {
 		var diags diag.Diagnostics
+		// A direct adoption planned against an old server can outlive
+		// activation without the Route ETag changing.
+		if !known(prior) && known(plan.OwningTeamID) && !plan.OwningTeamID.Equal(nullableStringOf(body.OwningTeamId)) &&
+			profileActivation(ctx, r.client, true, &diags) {
+			importBeforeChange(r.singleton().Object, "muster_default_route", &diags)
+		}
 		plan.applyTo(ctx, body, &diags)
+		retained = writeAssignment(ctx, r.client, cfg, plan.ID.ValueString(), prior, body, &diags)
 		return diags
 	})
 	diags.Append(d...)
 	if diags.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, written, writtenETag, diags)
-	if diags.HasError() {
-		return
-	}
-	diags.Append(state.Set(ctx, m)...)
+	m := routeSettingsOf(ctx, written, writtenETag, plan, diags)
+	storeRouteState(ctx, r.client, written, m, plan.MessageProfile, true, retained, state, diags)
 }
 
-func (r *defaultRouteResource) Read(ctx context.Context, _ resource.ReadRequest, resp *resource.ReadResponse) {
-	if !r.ready(&resp.Diagnostics) {
+func (r *defaultRouteResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
+	var prior routeSettings
+	resp.Diagnostics.Append(req.State.Get(ctx, &prior)...)
+	if resp.Diagnostics.HasError() || !r.ready(&resp.Diagnostics) {
 		return
 	}
 	read, etag, found, d := r.singleton().Read(ctx, &resp.State)
@@ -143,11 +180,8 @@ func (r *defaultRouteResource) Read(ctx context.Context, _ resource.ReadRequest,
 	if !found || resp.Diagnostics.HasError() {
 		return
 	}
-	m := routeSettingsOf(ctx, read, etag, &resp.Diagnostics)
-	if resp.Diagnostics.HasError() {
-		return
-	}
-	resp.Diagnostics.Append(resp.State.Set(ctx, m)...)
+	m := routeSettingsOf(ctx, read, etag, prior, &resp.Diagnostics)
+	storeRouteState(ctx, r.client, read, m, prior.MessageProfile, false, nil, &resp.State, &resp.Diagnostics)
 }
 
 // Delete changes nothing but the mark of the Default route, and warns that it stays in Muster.

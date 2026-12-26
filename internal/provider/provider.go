@@ -213,6 +213,7 @@ func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
 		newScheduleResource,
 		newEscalationChainResource,
 		newTeamEscalationChainsResource,
+		newMessageProfileResource,
 		newRouteResource,
 		newDefaultRouteResource,
 		newRouteOrderResource,
@@ -222,6 +223,7 @@ func (p *musterProvider) Resources(context.Context) []func() resource.Resource {
 func (p *musterProvider) DataSources(context.Context) []func() datasource.DataSource {
 	return []func() datasource.DataSource{
 		newConnectionDataSource,
+		newMessageProfileBuiltinDataSource,
 		newUserDataSource,
 		newTeamDataSource,
 	}

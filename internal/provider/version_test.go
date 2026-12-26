@@ -4,10 +4,14 @@
 package provider
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	"github.com/hashicorp/terraform-plugin-framework/diag"
+
+	"github.com/muster-io/terraform-provider-muster/internal/client"
 )
 
 func TestParseRelease(t *testing.T) {
@@ -69,4 +73,36 @@ func summaries(diags diag.Diagnostics) []string {
 		out = append(out, d.Summary())
 	}
 	return out
+}
+
+func TestMessageProfileActivation(t *testing.T) {
+	for _, tc := range []struct {
+		status      int
+		phase, want string
+	}{
+		{http.StatusNotFound, "", "does not support"},
+		{http.StatusNotImplemented, "", "does not support"},
+		{http.StatusForbidden, "", "403"},
+		{http.StatusOK, "backfill", "not active"},
+		{http.StatusOK, "active", ""},
+	} {
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.Method != http.MethodGet || r.URL.Path != "/api/v1/message-profile-upgrade" {
+				t.Errorf("unexpected %s %s", r.Method, r.URL.Path)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(tc.status)
+			_, _ = w.Write([]byte(`{"phase":"` + tc.phase + `"}`))
+		}))
+		c, err := client.New(client.Config{Endpoint: s.URL, Token: "mstr_sat_test", Version: "test"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var d diag.Diagnostics
+		ready := profilesReady(t.Context(), c, &d)
+		s.Close()
+		if ready != (tc.want == "") || d.HasError() == ready || !ready && !strings.Contains(d[0].Summary()+" "+d[0].Detail(), tc.want) {
+			t.Errorf("status %d phase %s: ready %v, %v", tc.status, tc.phase, ready, d)
+		}
+	}
 }

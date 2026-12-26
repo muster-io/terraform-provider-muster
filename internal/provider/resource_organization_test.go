@@ -67,7 +67,7 @@ var exampleRules = map[string]any{
 
 func TestOrganizationResource_schema(t *testing.T) {
 	h := organizationHarness(t)
-	for _, name := range []string{"name", "time_zone", "workday_start", "workday_end", "week_start", "working_days",
+	for _, name := range []string{"name", "time_zone", "workday_start", "workday_end", "week_start", "working_days", "message_status_styles", "message_label_exclusions", "default_message_profile_id",
 		"buttons", "team_label", "severity_label", "severity_mapping", "severity_styles", "instance_labels",
 		"retention", "totp_required", "oidc_token_grace_seconds", "notification_rules", "outgoing_heartbeat"} {
 		a, ok := h.sch.Attributes[name]
@@ -78,7 +78,10 @@ func TestOrganizationResource_schema(t *testing.T) {
 			t.Errorf("%s: not computed", name)
 		}
 	}
-	for _, name := range []string{"id", "critical_is_urgent", "working_hours", "managed_by"} {
+	if a := h.sch.Attributes["managed_by"]; a == nil || !a.IsComputed() || a.IsOptional() {
+		t.Error("managed_by must be read-only")
+	}
+	for _, name := range []string{"id", "critical_is_urgent", "working_hours"} {
 		if _, ok := h.sch.Attributes[name]; ok {
 			t.Errorf("%s is an attribute", name)
 		}
@@ -706,7 +709,7 @@ func TestAccOrganization_drift(t *testing.T) {
 		Steps: []helperresource.TestStep{
 			{
 				Config: config,
-				Check:  noAttributes(organizationResource, "critical_is_urgent", "working_hours", "id", "managed_by"),
+				Check:  noAttributes(organizationResource, "critical_is_urgent", "working_hours", "id"),
 			},
 			{
 				PreConfig: func() {
@@ -923,6 +926,47 @@ func TestAccOrganization_import(t *testing.T) {
 				ImportStateVerify:                    true,
 				ImportStateVerifyIdentifierAttribute: "etag",
 			},
+		},
+	})
+}
+
+func TestAccMessageProfileOrganization(t *testing.T) {
+	c := accTest(t)
+	before := keepOrganization(t, c)
+	if before.DefaultMessageProfileId == nil || before.MessageStatusStyles == nil {
+		t.Fatal("active Message profiles required")
+	}
+	next := builtinProfileID(t, c, "detailed")
+	if next == *before.DefaultMessageProfileId {
+		next = builtinProfileID(t, c, "compact")
+	}
+	omitted := organizationConfig("  name = " + fmt.Sprintf("%q", before.Name))
+	defaults := organizationConfig(fmt.Sprintf("  default_message_profile_id = %q", next))
+	styles := before.MessageStatusStyles
+	style := func(s gen.StatusStyle) string { return fmt.Sprintf("{ color = %q, emoji = %q }", s.Color, s.Emoji) }
+	palette := organizationConfig(fmt.Sprintf(`
+  message_label_exclusions = ["k8s.*", "app.kubernetes.io/name"]
+  message_status_styles = {
+    acknowledged = %s
+    firing       = %s
+    resolved     = %s
+    snoozed      = %s
+    storm        = %s
+  }`, style(styles.Acknowledged), style(styles.Firing), style(styles.Resolved), style(styles.Snoozed), style(styles.Storm)))
+	helperresource.Test(t, helperresource.TestCase{
+		ProtoV6ProviderFactories: acctest.ProtoV6ProviderFactories,
+		Steps: []helperresource.TestStep{
+			{Config: omitted, Check: checkOrganization(t, c, func(o *gen.Organization) error {
+				return sameJSON(t, "Organization adoption", before, o, "etag", "managed_by")
+			})},
+			{Config: defaults, Check: helperresource.TestCheckResourceAttr(organizationResource, "default_message_profile_id", next)},
+			{Config: palette, Check: checkOrganization(t, c, func(o *gen.Organization) error {
+				if o.DefaultMessageProfileId == nil || *o.DefaultMessageProfileId != next || o.MessageLabelExclusions == nil || len(*o.MessageLabelExclusions) != 2 {
+					return fmt.Errorf("presentation settings did not survive the palette update")
+				}
+				return nil
+			})},
+			{Config: omitted, ConfigPlanChecks: helperresource.ConfigPlanChecks{PreApply: []plancheck.PlanCheck{plancheck.ExpectEmptyPlan()}}},
 		},
 	})
 }
