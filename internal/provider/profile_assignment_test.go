@@ -68,16 +68,36 @@ func TestMessageProfileRouteOwnerReplacement(t *testing.T) {
 	prior := routeSettings{ID: types.StringValue("RT1"), OwningTeamID: types.StringValue("TM1"),
 		MessageProfile: assignmentState(ctx, &current, types.Object{}, &d)}
 	reset := assignmentInput(assignmentConfig(t, `{"inherit":true}`), &d)
-	if op := routeOperation(prior, prior.OwningTeamID, nil, &d); op.Action != "" {
+	if op := routeOperation(ctx, nil, prior, prior.OwningTeamID, nil, &d); op.Action != "" {
 		t.Error("omission changed the assignment")
 	}
-	if op := routeOperation(prior, prior.OwningTeamID, reset, &d); op.Action != gen.AssignRoute || !op.ProfileId.IsNull() {
+	if op := routeOperation(ctx, nil, prior, prior.OwningTeamID, reset, &d); op.Action != gen.AssignRoute || !op.ProfileId.IsNull() {
 		t.Errorf("inheritance: %+v", op)
 	}
-	op := routeOperation(prior, types.StringNull(), reset, &d)
+	op := routeOperation(ctx, nil, prior, types.StringNull(), reset, &d)
 	if d.HasError() || op.Action != gen.ChangeRouteOwner || !op.OwningTeamId.IsNull() || op.Replacements == nil ||
 		(*op.Replacements)[0].RouteId != "RT1" || !(*op.Replacements)[0].ProfileId.IsNull() {
 		t.Fatalf("replacement: %+v, %v", op, d)
+	}
+}
+
+func TestMessageProfileInheritedOwner(t *testing.T) {
+	for _, layer := range []string{"", `,"route_override":{"thread":"{\"limit\":2}"}`} {
+		prior := routeSettings{ID: types.StringValue("RT1"), OwningTeamID: types.StringNull(),
+			MessageProfile: assignmentConfig(t, `{"inherit":true`+layer+`}`)}
+		for _, configuration := range []string{"null", `{"inherit":true}`} {
+			var d diag.Diagnostics
+			choice := assignmentInput(assignmentConfig(t, configuration), &d)
+			op := routeOperation(t.Context(), nil, prior, types.StringValue("TM1"), choice, &d)
+			if d.HasError() || op.Action != gen.ChangeRouteOwner || op.RouteId == nil || *op.RouteId != "RT1" ||
+				op.OwningTeamId.MustGet() != "TM1" || op.ProfileId.IsSpecified() || op.Replacements != nil {
+				t.Fatalf("owner change %s %s: %+v, %v", layer, configuration, op, d)
+			}
+			routeOperation(t.Context(), nil, prior, types.StringUnknown(), choice, &d)
+			if !d.HasError() {
+				t.Fatal("accepted an unknown owner")
+			}
+		}
 	}
 }
 
@@ -448,6 +468,33 @@ func TestMessageProfileLabelListTypes(t *testing.T) {
 	assignmentInput(assignmentConfig(t, `{"route_override":{"changes":[{"id":"MB2","settings":"{\"labels\":\"all\"}"}]}}`), &d)
 	if d.HasError() {
 		t.Fatal("a string mode on Alerts must remain valid")
+	}
+}
+
+func TestMessageProfileLabelOwnership(t *testing.T) {
+	doc := gen.MessageProfileDocument{Blocks: []gen.MessageBlock{{Id: "MB1", Kind: "labels"}, {Id: "MB2", Kind: "alerts"}}}
+	for _, channel := range []string{"", "telegram"} {
+		for _, list := range [][]string{{"service"}, {}} {
+			for _, id := range []string{"MB1", "MB2"} {
+				var layer gen.ProfileOverride
+				bindLabels(&layer, id, list)
+				p := &gen.RouteMessageProfile{RouteOverride: &layer}
+				if channel != "" {
+					p = &gen.RouteMessageProfile{RouteChannels: &gen.ProfileChannels{channel: layer}}
+				}
+				for _, tc := range []struct {
+					own    bool
+					labels []string
+					reject bool
+				}{{false, nil, true}, {true, []string{"zone"}, true}, {true, list, false}} {
+					var d diag.Diagnostics
+					checkLabelOwnership(doc, *p, p, tc.own, tc.labels, &d)
+					if d.HasError() != (tc.reject && id == "MB1") || !projectsLabels((*layer.Changes)[0], list) {
+						t.Fatalf("channel %q block %s list %v ownership %v: %v", channel, id, list, tc.own, d)
+					}
+				}
+			}
+		}
 	}
 }
 

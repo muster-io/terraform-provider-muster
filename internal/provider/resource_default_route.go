@@ -151,6 +151,12 @@ func (r *defaultRouteResource) write(ctx context.Context, cfg tfsdk.Config, plan
 	var retained retainedLabels
 	written, writtenETag, d := r.singleton().Write(ctx, etag, func(body *gen.RouteInput) diag.Diagnostics {
 		var diags diag.Diagnostics
+		// A direct adoption planned against an old server can outlive
+		// activation without the Route ETag changing.
+		if !known(prior) && known(plan.OwningTeamID) && !plan.OwningTeamID.Equal(nullableStringOf(body.OwningTeamId)) &&
+			profileActivation(ctx, r.client, true, &diags) {
+			importBeforeChange(r.singleton().Object, "muster_default_route", &diags)
+		}
 		plan.applyTo(ctx, body, &diags)
 		retained = writeAssignment(ctx, r.client, cfg, plan.ID.ValueString(), prior, body, &diags)
 		return diags

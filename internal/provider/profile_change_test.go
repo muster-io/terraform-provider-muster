@@ -13,6 +13,7 @@ import (
 
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/types"
+	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 )
 
@@ -114,6 +115,44 @@ func TestMessageProfileAdoptDefaultRoute(t *testing.T) {
 	mustOK(t, h.delete(state))
 	if _, ok := routes.lastWrite(http.MethodPut).body["message_profile"]; ok {
 		t.Error("singleton destroy wrote an assignment")
+	}
+}
+
+func TestMessageProfileOwnerAdoption(t *testing.T) {
+	routes := newFakeRouting(t)
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/routes", routes.listRoutes)
+	mux.HandleFunc("PUT /api/v1/routes/{id}", routes.routeObject)
+	f := profileServer(t, mux)
+	h := fakeHarness(t, "muster_default_route", f)
+	cfg := map[string]any{"owning_team_id": "TM1"}
+	req := profilePlanRequest(t, h, "muster_default_route", h.nullState(), cfg)
+	plan := func(want string) *tfprotov6.PlanResourceChangeResponse {
+		t.Helper()
+		resp, err := profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkProfileDiagnostics(t, resp.Diagnostics, want)
+		return resp
+	}
+
+	// On an active server a missing document may mean missing rights.
+	plan("Cannot read the Route's Message profile")
+	f.failNext(http.MethodGet, "/message-profile-upgrade", http.StatusForbidden, "forbidden", "")
+	plan("403")
+	f.failNext(http.MethodGet, "/message-profile-upgrade", http.StatusNotFound, "not_found", "")
+	legacy := plan("")
+	applyProfilePlan(t, f, req, legacy, "terraform import muster_default_route.this")
+	if routes.writeCount() != 0 {
+		t.Fatal("a legacy plan changed the owner after activation")
+	}
+	f.failNext(http.MethodGet, "/message-profile-upgrade", http.StatusNotFound, "not_found", "")
+	legacy = plan("")
+	f.failNext(http.MethodGet, "/message-profile-upgrade", http.StatusNotImplemented, "not_implemented", "")
+	applyProfilePlan(t, f, req, legacy, "")
+	if routes.writeCount() != 1 || routes.lastWrite(http.MethodPut).body["owning_team_id"] != "TM1" {
+		t.Fatal("legacy adoption did not set the owner")
 	}
 }
 

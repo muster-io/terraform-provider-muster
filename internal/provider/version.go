@@ -22,6 +22,12 @@ const MinimumMusterVersion = "0.2.0"
 
 // Service accounts can read upgrade status. Only interactive sessions can use /me.
 func profilesReady(ctx context.Context, c *client.Client, diags *diag.Diagnostics) bool {
+	return profileActivation(ctx, c, false, diags)
+}
+
+// A Route without visible profile data can use the old owner update only
+// when the upgrade endpoint itself is absent. A denied read is ambiguous.
+func profileActivation(ctx context.Context, c *client.Client, allowAbsent bool, diags *diag.Diagnostics) bool {
 	if diags.HasError() {
 		return false
 	}
@@ -32,6 +38,9 @@ func profilesReady(ctx context.Context, c *client.Client, diags *diag.Diagnostic
 	if err != nil {
 		switch client.StatusOf(err) {
 		case http.StatusNotFound, http.StatusNotImplemented:
+			if allowAbsent {
+				return false
+			}
 			diags.AddError("Muster does not support Message profiles",
 				"Upgrade this server before managing Message profiles. Other configuration still works with Muster 0.2.0 or newer.")
 		default:

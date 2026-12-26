@@ -438,7 +438,7 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 	}
 	p := assignmentInput(v, diags)
 	in.MessageProfile = p
-	if diags.HasError() || id == "" || in.OwnMessageLabels == nil || !*in.OwnMessageLabels ||
+	if diags.HasError() || id == "" || in.OwnMessageLabels == nil ||
 		p.RouteOverride == nil && p.RouteChannels == nil {
 		return
 	}
@@ -447,7 +447,11 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 		diags.Append(routeObject(types.StringValue(id)).ErrorDiagnostics(ctx, "read", err)...)
 		return
 	}
-	if !current.OwnMessageLabels || current.MessageProfile == nil {
+	if !current.OwnMessageLabels && !*in.OwnMessageLabels {
+		return
+	}
+	if current.MessageProfile == nil {
+		diags.AddError("Cannot read the Route's Message profile", "Check profile read access and run a new plan with refresh.")
 		return
 	}
 	before := *current.MessageProfile
@@ -455,28 +459,62 @@ func writeAssignment(ctx context.Context, c *client.Client, cfg tfsdk.Config, id
 	if diags.HasError() {
 		return
 	}
-	var declared *gen.RouteMessageProfile
-	if known(prior) {
-		declared = new(declaredLayers(ctx, prior, diags))
-	}
 	labels := current.MessageLabels
 	if in.MessageLabels != nil {
 		labels = *in.MessageLabels
 	}
+	if current.OwnMessageLabels != *in.OwnMessageLabels {
+		checkLabelOwnership(doc, before, p, *in.OwnMessageLabels, labels, diags)
+		return
+	}
+	var declared *gen.RouteMessageProfile
+	if known(prior) {
+		declared = new(declaredLayers(ctx, prior, diags))
+	}
 	return retainLegacyProjection(doc, current, declared, p, labels, diags)
 }
 
-func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, prior, p *gen.RouteMessageProfile, labels []string, diags *diag.Diagnostics) retainedLabels {
-	changed := !slices.Equal(labels, current.MessageLabels)
-	retained := retainedLabels{}
-	before := *current.MessageProfile
-	after := before
+func replacedLayers(after gen.RouteMessageProfile, p *gen.RouteMessageProfile) gen.RouteMessageProfile {
 	if p.RouteOverride != nil {
 		after.RouteOverride = p.RouteOverride
 	}
 	if p.RouteChannels != nil {
 		after.RouteChannels = p.RouteChannels
 	}
+	return after
+}
+
+// Changing legacy ownership edits even unchanged Labels selections on
+// the server. A reset deletes the change, while enabling sets the list.
+// Check only configured layers and only Labels IDs, never Alerts.
+func checkLabelOwnership(doc gen.MessageProfileDocument, before gen.RouteMessageProfile, p *gen.RouteMessageProfile, own bool, labels []string, diags *diag.Diagnostics) {
+	after := replacedLayers(before, p)
+	check := func(layer *gen.ProfileOverride, channel string) {
+		if layer == nil {
+			return
+		}
+		for _, id := range labelBlockIDs(doc, after, channel) {
+			if own {
+				checkLabelSelection(layer, channel, id, labels, diags)
+			} else if declaresLabels(layer, id) {
+				diags.AddAttributeError(path.Root("message_profile"), "Conflicting Route label selections",
+					"Clearing own_message_labels removes the labels setting on Labels block "+id+". Remove it from the layer for this apply, then set it in a separate plan.")
+			}
+		}
+	}
+	check(p.RouteOverride, "")
+	if p.RouteChannels != nil {
+		for name, layer := range *p.RouteChannels {
+			check(&layer, name)
+		}
+	}
+}
+
+func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, prior, p *gen.RouteMessageProfile, labels []string, diags *diag.Diagnostics) retainedLabels {
+	changed := !slices.Equal(labels, current.MessageLabels)
+	retained := retainedLabels{}
+	before := *current.MessageProfile
+	after := replacedLayers(before, p)
 	common := labelBlockIDs(doc, after, "")
 	retain := func(dst, source *gen.ProfileOverride, channel string) {
 		if dst == nil {
@@ -542,23 +580,24 @@ func retainLegacyProjection(doc gen.MessageProfileDocument, current *gen.Route, 
 	return retained
 }
 
-// An owner change can require a replacement even when the assignment is
-// omitted. An inheritor without a change of choice cannot become incompatible.
-func routeOperation(prior routeSettings, owner types.String, choice *gen.RouteMessageProfile, diags *diag.Diagnostics) gen.ProfileChange {
+// Even a compatible owner change depends on the effective profile and
+// Organization revision. Only a server without profiles can use a plain PUT.
+func routeOperation(ctx context.Context, c *client.Client, prior routeSettings, owner types.String, choice *gen.RouteMessageProfile, diags *diag.Diagnostics) gen.ProfileChange {
 	var op gen.ProfileChange
 	validateOwnerID(owner, diags)
 	if diags.HasError() {
 		return op
 	}
+	ownerChanged := !owner.Equal(prior.OwningTeamID)
 	if !known(prior.MessageProfile) {
-		if choice != nil {
+		if choice != nil || ownerChanged && (prior.MessageProfile.IsUnknown() || profileActivation(ctx, c, true, diags)) {
 			diags.AddError("Cannot read the Route's Message profile", "Check profile read access and run a new plan with refresh.")
 		}
 		return op
 	}
 	id, _ := prior.MessageProfile.Attributes()["profile_id"].(types.String)
 	assign := choice != nil && choice.ProfileId.IsSpecified() && !nullableStringOf(choice.ProfileId).Equal(id)
-	if !owner.Equal(prior.OwningTeamID) && (known(id) || assign) {
+	if ownerChanged {
 		if owner.IsUnknown() {
 			diags.AddError("Unknown Route owner", "Resolve the new owning Team before reviewing this Message profile change.")
 			return op
@@ -627,12 +666,24 @@ func planAssignment(ctx context.Context, c *client.Client, o Object, prior, plan
 		return
 	}
 	choice := assignmentInput(cfg, &resp.Diagnostics)
-	op := routeOperation(prior, plan.OwningTeamID, choice, &resp.Diagnostics)
+	op := routeOperation(ctx, c, prior, plan.OwningTeamID, choice, &resp.Diagnostics)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 	if op.Action == "" {
-		projectLabels := !plan.OwnMessageLabels.Equal(prior.OwnMessageLabels) ||
+		ownershipChanged := !plan.OwnMessageLabels.Equal(prior.OwnMessageLabels)
+		if ownershipChanged && known(plan.OwnMessageLabels) && choice != nil && (choice.RouteOverride != nil || choice.RouteChannels != nil) {
+			before := assignmentInput(prior.MessageProfile, &resp.Diagnostics)
+			if before == nil || resp.Diagnostics.HasError() {
+				return
+			}
+			doc := routeDocument(ctx, c, *before, &resp.Diagnostics)
+			labels, _ := asList[string](ctx, plan.MessageLabels, &resp.Diagnostics)
+			if !resp.Diagnostics.HasError() && (!plan.OwnMessageLabels.ValueBool() || known(plan.MessageLabels)) {
+				checkLabelOwnership(doc, *before, choice, plan.OwnMessageLabels.ValueBool(), labels, &resp.Diagnostics)
+			}
+		}
+		projectLabels := ownershipChanged ||
 			plan.OwnMessageLabels.ValueBool() && !plan.MessageLabels.Equal(prior.MessageLabels)
 		if known(plan.OwnMessageLabels) && !plan.OwnMessageLabels.ValueBool() && !plan.MessageLabels.IsNull() {
 			// On the Default route the omitted list otherwise keeps the old
@@ -649,24 +700,31 @@ func planAssignment(ctx context.Context, c *client.Client, o Object, prior, plan
 		if impact == nil {
 			return
 		}
-		planRouteImpact(ctx, c, prior.ID.ValueString(), *impact, cfg, req, resp)
+		planRouteImpact(ctx, c, prior, *impact, cfg, req, resp)
 	}
 	planETag(ctx, req, resp)
 }
 
-func planRouteImpact(ctx context.Context, c *client.Client, id string, impact gen.ProfileImpact, cfg types.Object,
+func planRouteImpact(ctx context.Context, c *client.Client, prior routeSettings, impact gen.ProfileImpact, cfg types.Object,
 	req resource.ModifyPlanRequest, resp *resource.ModifyPlanResponse) {
 	for _, route := range impact.Routes {
-		if route.Id != id || route.After == nil {
+		if route.Id != prior.ID.ValueString() || route.After == nil {
 			continue
 		}
-		a := route.After
-		view := gen.Route{MessageProfile: &gen.RouteMessageProfile{ProfileId: a.ProfileId, RouteOverride: a.RouteOverride,
-			RouteChannels: a.RouteChannels}}
-		if a.MessageLabels != nil {
-			view.OwnMessageLabels, view.MessageLabels = true, *a.MessageLabels
+		// An owner-only effect preserves presentation. The impact reports
+		// stored legacy labels, while a Route read projects the Labels block.
+		after, owned, final := prior.MessageProfile, prior.OwnMessageLabels, prior.MessageLabels
+		if route.Effect != gen.ImpactedRouteEffectOwner {
+			a := route.After
+			view := gen.Route{MessageProfile: &gen.RouteMessageProfile{ProfileId: a.ProfileId, RouteOverride: a.RouteOverride,
+				RouteChannels: a.RouteChannels}}
+			owned, final = types.BoolValue(a.MessageLabels != nil), types.ListNull(types.StringType)
+			if a.MessageLabels != nil {
+				view.OwnMessageLabels, view.MessageLabels = true, *a.MessageLabels
+				final = listOf(ctx, nil, *a.MessageLabels, &resp.Diagnostics)
+			}
+			after = routeAssignmentState(ctx, c, &view, cfg, &resp.Diagnostics)
 		}
-		after := routeAssignmentState(ctx, c, &view, cfg, &resp.Diagnostics)
 		if resp.Diagnostics.HasError() {
 			return
 		}
@@ -678,18 +736,18 @@ func planRouteImpact(ctx context.Context, c *client.Client, id string, impact ge
 		}
 		var own types.Bool
 		var labels types.List
-		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("own_message_labels"), &own)...)
-		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("message_labels"), &labels)...)
-		final := types.ListNull(types.StringType)
-		if a.MessageLabels != nil {
-			final = listOf(ctx, nil, *a.MessageLabels, &resp.Diagnostics)
+		if route.Effect == gen.ImpactedRouteEffectOwner {
+			resp.Diagnostics.Append(resp.Plan.GetAttribute(ctx, path.Root("own_message_labels"), &own)...)
+		} else {
+			resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("own_message_labels"), &own)...)
 		}
-		if !own.IsNull() && !own.Equal(types.BoolValue(a.MessageLabels != nil)) || !labels.IsNull() && !labels.Equal(final) {
+		resp.Diagnostics.Append(req.Config.GetAttribute(ctx, path.Root("message_labels"), &labels)...)
+		if !own.IsNull() && !own.Equal(owned) || !labels.IsNull() && !labels.Equal(final) {
 			resp.Diagnostics.AddError("Plan one Message profile operation at a time", "Apply the Route's label settings separately after the new assignment.")
 			return
 		}
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("message_profile"), after)...)
-		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("own_message_labels"), types.BoolValue(a.MessageLabels != nil))...)
+		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("own_message_labels"), owned)...)
 		resp.Diagnostics.Append(resp.Plan.SetAttribute(ctx, path.Root("message_labels"), final)...)
 		return
 	}
@@ -699,7 +757,7 @@ func planRouteImpact(ctx context.Context, c *client.Client, id string, impact ge
 func confirmRoute(ctx context.Context, c *client.Client, o Object, prior, plan routeSettings, req resource.UpdateRequest,
 	resp *resource.UpdateResponse) (*gen.Route, string, bool) {
 	cfg := configuredAssignment(ctx, req.Config, &resp.Diagnostics)
-	op := routeOperation(prior, plan.OwningTeamID, assignmentInput(cfg, &resp.Diagnostics), &resp.Diagnostics)
+	op := routeOperation(ctx, c, prior, plan.OwningTeamID, assignmentInput(cfg, &resp.Diagnostics), &resp.Diagnostics)
 	if resp.Diagnostics.HasError() || op.Action == "" {
 		return nil, "", false
 	}
@@ -736,7 +794,7 @@ func (r *defaultRouteResource) planAdoption(ctx context.Context, cfg tfsdk.Confi
 	if owner.IsNull() {
 		owner = prior.OwningTeamID
 	}
-	op := routeOperation(prior, owner, assignmentInput(config.MessageProfile, diags), diags)
+	op := routeOperation(ctx, r.client, prior, owner, assignmentInput(config.MessageProfile, diags), diags)
 	if op.Action != "" {
 		importBeforeChange(s.Object, "muster_default_route", diags)
 		return

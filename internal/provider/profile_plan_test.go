@@ -15,6 +15,7 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/path"
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-framework/tfsdk"
+	"github.com/hashicorp/terraform-plugin-framework/types"
 	"github.com/hashicorp/terraform-plugin-go/tfprotov6"
 	"github.com/hashicorp/terraform-plugin-go/tftypes"
 
@@ -158,6 +159,66 @@ func (c *profileCalls) handlers(t *testing.T, mux *http.ServeMux, op map[string]
 		commit()
 		fakeJSON(w, http.StatusOK, `"1"`, map[string]any{"action": op["action"], "applied": true, "etag": `"1"`})
 	})
+}
+
+func TestMessageProfileOwnerProjection(t *testing.T) {
+	routes := newFakeRouting(t)
+	presentation := map[string]any{"profile_id": "MP1", "route_override": map[string]any{
+		"changes": []any{map[string]any{"id": "MB1", "settings": map[string]any{"labels": []string{"zone"}}}}}}
+	obj := routes.objects[fakeDefaultRoute]
+	obj["message_profile"], obj["own_message_labels"], obj["message_labels"] = presentation, true, []string{"zone"}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /api/v1/routes", routes.listRoutes)
+	mux.HandleFunc("GET /api/v1/routes/{id}", routes.routeObject)
+	mux.HandleFunc("GET /api/v1/message-profiles/MP1", func(w http.ResponseWriter, _ *http.Request) {
+		fakeJSON(w, http.StatusOK, `"1"`, map[string]any{"id": "MP1", "document": map[string]any{
+			"blocks": []any{map[string]any{"id": "MB1", "kind": "labels", "settings": map[string]any{}}},
+		}})
+	})
+	op := map[string]any{"action": "change_route_owner", "route_id": fakeDefaultRoute, "owning_team_id": "TM1", "managed_by": "terraform"}
+	after := map[string]any{"profile_id": "MP1", "route_override": presentation["route_override"], "message_labels": []string{"pod"}, "owning_team_id": "TM1"}
+	impact := map[string]any{"action": op["action"], "etag": `"1"`, "complete": true, "confirmation": "opaque-test-review",
+		"routes": []any{map[string]any{"id": fakeDefaultRoute, "effect": "owner", "after": after}}}
+	var calls profileCalls
+	calls.handlers(t, mux, op, impact, http.StatusOK, func() {
+		routes.change(fakeDefaultRoute, func(o map[string]any) {
+			o["owning_team_id"], o["managed_by"] = "TM1", "terraform"
+		})
+	})
+	f := profileServer(t, mux)
+	h := fakeHarness(t, "muster_default_route", f)
+	state, d := h.importAndRead("default")
+	mustOK(t, d)
+	cfg := map[string]any{"owning_team_id": "TM1"}
+	req := profilePlanRequest(t, h, "muster_default_route", state, cfg)
+	plan, err := profileProtocol(t, f).PlanResourceChange(t.Context(), req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := checkProfileDiagnostics(t, plan.Diagnostics, "")
+	if !strings.Contains(report, "pod") || !strings.Contains(report, "zone") {
+		t.Fatal("the plan warning hid a stored or projected selection")
+	}
+	result := applyProfilePlan(t, f, req, plan, "")
+	planned, err := plan.PlannedState.Unmarshal(h.typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := result.NewState.Unmarshal(h.typ)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []tftypes.Value{planned, raw} {
+		got := tfsdk.State{Raw: value, Schema: h.sch}
+		if !attribute[types.Bool](t, got, path.Root("own_message_labels")).ValueBool() ||
+			stringAt(t, got, path.Root("message_labels").AtListIndex(0)).ValueString() != "zone" ||
+			!attribute[types.Object](t, state, path.Root("message_profile")).Equal(attribute[types.Object](t, got, path.Root("message_profile"))) {
+			t.Fatal("owner-only change altered the Route's read representation")
+		}
+	}
+	if calls.preview.Load() != 1 || calls.apply.Load() != 1 || routes.writeCount() != 0 {
+		t.Fatal("owner change did not use a single confirmed operation")
+	}
 }
 
 func TestMessageProfileSavedRoutePlan(t *testing.T) {

@@ -407,12 +407,17 @@ func latestProfileAudit(t *testing.T, c *client.Client, id string) string {
 func reviewedAssignment(t *testing.T, c *client.Client, id, etag, target string) gen.ConfirmedProfileChange {
 	t.Helper()
 	op := gen.ProfileChange{Action: gen.AssignRoute, RouteId: &id}
-	op.ManagedBy.Set("terraform")
 	if target == "" {
 		op.ProfileId.SetNull()
 	} else {
 		op.ProfileId.Set(target)
 	}
+	return reviewedRouteChange(t, c, etag, op)
+}
+
+func reviewedRouteChange(t *testing.T, c *client.Client, etag string, op gen.ProfileChange) gen.ConfirmedProfileChange {
+	t.Helper()
+	op.ManagedBy.Set("terraform")
 	r, err := c.AnalyzeMessageProfileChangeWithResponse(cleanupContext(), &gen.AnalyzeMessageProfileChangeParams{IfMatch: &etag}, op)
 	if err != nil {
 		t.Fatal(err)
@@ -443,8 +448,8 @@ func applyRefusedAssignment(t *testing.T, c *client.Client, etag string, review 
 	}
 }
 
-// Use the responder fixture without changing either account's role. Reading
-// profiles alone does not authorize confirmation of a reviewed assignment.
+// This exercises a second identity. The separate saved-plan check withdraws
+// the original Service account's rights between CLI processes in muster dev.
 func TestAccMessageProfileDeniedApply(t *testing.T) {
 	c := accTest(t)
 	responder, err := client.New(client.Config{Endpoint: c.Endpoint, Token: acctest.ResponderToken(), Version: "acc"})

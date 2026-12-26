@@ -130,7 +130,7 @@ func (r *routeResource) ModifyPlan(ctx context.Context, req resource.ModifyPlanR
 	if !known(plan.Profile) {
 		if !req.State.Raw.IsNull() {
 			choice := assignmentInput(config.MessageProfile, &resp.Diagnostics)
-			op := routeOperation(prior.routeSettings, plan.OwningTeamID, choice, &resp.Diagnostics)
+			op := routeOperation(ctx, r.client, prior.routeSettings, plan.OwningTeamID, choice, &resp.Diagnostics)
 			if op.Action != "" {
 				resp.Diagnostics.AddAttributeError(path.Root("profile"), "Unknown Route profile",
 					"Resolve the Route profile before reviewing the Message profile change. Then save a new plan.")
